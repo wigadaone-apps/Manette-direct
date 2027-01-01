@@ -1,0 +1,43 @@
+Manette Directe
+Copyright (C) 2027 wigadaone, pour les ajouts et modifications de Manette Directe.
+
+Manette Directe est un logiciel libre distribué sous la licence GNU GPL
+version 3 (voir LICENSE). Il est fourni sans aucune garantie.
+
+Manette Directe est une version modifiée de LunaONE 2.1 (commit 72309be du
+28 décembre 2026), de KazaR-RooT : https://github.com/kazar-root/LunaONE
+Modifiée à partir du 1er janvier 2027. Principaux changements : appli Mac seule,
+une fenêtre pour la bibliothèque et le jeu, plein écran de macOS, envoi immédiat
+de la manette, affichage des images sur un fil à part, vibrations, lecture
+directe des manettes, mises à jour depuis ce dépôt, nom, icône et couleurs.
+
+Manette Directe n'est affiliée ni à Amazon, ni à Amazon Luna, ni à l'auteur de
+LunaONE.
+
+------------------------------------------------------------------------------
+Notice d'origine de LunaONE et de LunaNX, conservée telle quelle :
+
+LunaNX
+Project creator and original maintainer: KazaR-RooT
+Copyright (C) 2026 KazaR-RooT, for original LunaNX contributions.
+Original project: https://github.com/kazar-root/LunaNX
+Stable project ID: urn:uuid:57e9877e-564c-4275-ae2a-a70f276bfbed
+
+LunaNX is distributed under the GPL-3.0 license in LICENSE. This notice adds no
+restriction on the rights granted by that license and does not prevent forks,
+modification or redistribution. Changes by other contributors remain their work.
+
+Project origin markers identify the LunaNX source tree and the modules bundled
+in a build. They do not assert that KazaR-RooT authored third-party components.
+Preserve the original notices, authors and licenses of those components;
+see THIRD_PARTY_NOTICES.md and licenses/.
+
+The provenance manifests are reproducible attribution and comparison metadata.
+They are not digital signatures, a trusted timestamp or independent proof of
+authorship. See docs/PROVENANCE.md in the original LunaNX project for local
+inspection and comparison commands.
+
+LunaONE 1.1 is a modified version of LunaNX 3.1, adapted from 2026-11-18.
+LunaCore is distributed under GNU GPL version 3. See LICENSE and
+THIRD_PARTY_NOTICES.md. The source baseline and changes are recorded in
+docs/LUNANX-AUDIT.md.
