@@ -1,0 +1,53 @@
+name: Appli Mac
+
+# Chaque envoi compile l'appli et l'essaie sur un vrai Mac. Sur la branche
+# principale, la version écrite en tête du CHANGELOG est publiée si elle ne l'est
+# pas encore : les applis installées la proposent à leur prochain démarrage.
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: appli-mac-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  appli:
+    runs-on: macos-26
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Version
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^## \([0-9][0-9.]*\).*/\1/p' CHANGELOG.md | head -1)
+          test -n "$version"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "Version $version"
+          sw_vers; uname -m; xcodebuild -version
+
+      - name: Compiler
+        run: |
+          set -euo pipefail
+          command -v ninja || brew install ninja
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DMANETTE_VERSION="$VERSION" \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0
+          cmake --build build
+          codesign --force --sign - "build/Manette Directe.app"
+          codesign --verify --deep --strict --verbose=2 "build/Manette Directe.app"
+
+      - name: Essais du noyau
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Empaqueter
+        run: |
+          set -euo pipefail
+          mkdir -p livraison
+          ditto -c -k --norsrc --keepParent "build/Manette Directe.app" "livraison/Manette-Directe-$VERSION-macOS.zip"
+          (cd livraison && shasum -a 256 *.zip > SHA256SUMS.txt && cat SHA256SUMS.txt && ls -la)

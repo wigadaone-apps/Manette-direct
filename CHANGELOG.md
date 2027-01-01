@@ -1,0 +1,17 @@
+# Manette Directe
+
+## 2.0.0 (1er janvier 2027)
+
+Première version de l'appli Mac.
+
+- La manette parle directement au jeu, sans navigateur et sans téléphone.
+- La bibliothèque et le jeu se pilotent entièrement à la manette.
+- Jeu en plein écran, mode Jeu du Mac compris.
+- 60 images par seconde par défaut.
+- Chaque bouton part au moment où il est pressé.
+- Les images s'affichent dès qu'elles arrivent, sans file d'attente.
+- Vibrations de la manette.
+- Lecture directe des manettes que le Mac ne reconnaît pas.
+- L'écran reste allumé pendant la partie.
+- Mesures à l'écran : manette, réseau et image (LB + RB + View).
+- Mise à jour proposée à chaque démarrage, avec relance automatique.

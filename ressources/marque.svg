@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 612 232" width="1224" height="464">
+  <g transform="translate(4 8) scale(.226)">
+    <g fill="none" stroke="#fff" stroke-linecap="round" stroke-width="44">
+      <path d="M414 250 Q512 176 610 250"/>
+      <path d="M352 168 Q512 44 672 168" stroke-opacity=".6"/>
+    </g>
+    <path fill="#fff" fill-rule="evenodd" d="M376 350 H648 C742 350 794 396 815 475 L857 630 C875 704 842 754 787 754 C740 754 714 726 684 686 C657 653 631 638 590 638 H434 C393 638 367 653 340 686 C310 726 284 754 237 754 C182 754 149 704 167 630 L209 475 C230 396 282 350 376 350 Z
+      M327 434 v46 h-46 v52 h46 v46 h52 v-46 h46 v-52 h-46 v-46 Z
+      M655 424 a38 38 0 1 0 .01 0 Z M724 500 a38 38 0 1 0 .01 0 Z"/>
+  </g>
+  <text x="222" y="108" font-family="Inter Display, Inter" font-weight="700" font-size="84" letter-spacing="-2.4" fill="#fff">Manette</text>
+  <text x="222" y="190" font-family="Inter Display, Inter" font-weight="300" font-size="84" letter-spacing="-1.6" fill="#fff">Directe</text>
+</svg>

@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="fond" x1="0.12" y1="0" x2="0.88" y2="1">
+      <stop offset="0" stop-color="#6aa5ff"/><stop offset=".52" stop-color="#3568f2"/><stop offset="1" stop-color="#1a38b4"/>
+    </linearGradient>
+    <radialGradient id="lueur" cx=".28" cy=".12" r=".8"><stop offset="0" stop-color="#fff" stop-opacity=".30"/><stop offset=".55" stop-color="#fff" stop-opacity="0"/></radialGradient>
+    <linearGradient id="bord" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset=".25" stop-color="#fff" stop-opacity=".08"/><stop offset="1" stop-color="#fff" stop-opacity=".04"/></linearGradient>
+    <linearGradient id="corps" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#dfe9ff"/></linearGradient>
+    <filter id="ombre" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#0a1a5c" flood-opacity=".42"/></filter>
+    <filter id="portee" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#000" flood-opacity=".30"/></filter>
+  </defs>
+  <g filter="url(#portee)"><rect x="100" y="100" width="824" height="824" rx="186" fill="url(#fond)"/></g>
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#lueur)"/>
+  <rect x="103" y="103" width="818" height="818" rx="183" fill="none" stroke="url(#bord)" stroke-width="6"/>
+  <g filter="url(#ombre)" transform="translate(512 506) scale(.80) translate(-512 -500)">
+    <g fill="none" stroke="#fff" stroke-linecap="round" stroke-width="40">
+      <path d="M414 330 Q512 256 610 330"/>
+      <path d="M352 252 Q512 128 672 252" stroke-opacity=".55"/>
+    </g>
+    <path fill="url(#corps)" d="M376 424 H648 C742 424 794 470 815 549 L857 704 C875 778 842 828 787 828 C740 828 714 800 684 760 C657 727 631 712 590 712 H434 C393 712 367 727 340 760 C310 800 284 828 237 828 C182 828 149 778 167 704 L209 549 C230 470 282 424 376 424 Z"/>
+    <path fill="#2b5ae6" d="M327 508 h52 v46 h46 v52 h-46 v46 h-52 v-46 h-46 v-52 h46 Z"/>
+    <circle cx="655" cy="536" r="38" fill="#2b5ae6"/><circle cx="724" cy="612" r="38" fill="#2b5ae6"/>
+  </g>
+</svg>
