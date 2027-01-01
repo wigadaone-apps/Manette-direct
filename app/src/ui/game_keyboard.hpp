@@ -205,7 +205,7 @@ inline std::uint32_t Fade(std::uint32_t color, float opacity)
     return (static_cast<std::uint32_t>(alpha + 0.5f) << 24) | (color & 0xffffffu);
 }
 
-constexpr std::uint32_t kPanel = 0xeb0e131fu, kPanelEdge = 0x40ffffffu, kKey = 0xff232c40u, kKeyEdge = 0x26ffffffu,
+constexpr std::uint32_t kPanel = 0xeb0e131fu, kPanelEdge = 0, kKey = 0xff232c40u, kKeyEdge = 0,
                         kFocus = 0xff4d83ffu, kShift = 0xff3a5080u, kField = 0xff090d16u, kText = 0xffffffffu,
                         kSecondary = 0xb3ffffffu;
 

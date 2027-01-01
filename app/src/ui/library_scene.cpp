@@ -28,17 +28,16 @@ using luna::AmazonAuth;
 using luna::DeviceRegistration;
 using luna::Game;
 
-// The logo's blue on a starry blue-black.
-constexpr std::uint32_t kBackground = 0xff070c16, kText = 0xfff3f6ff, kSecondary = 0xffbdc3d4, kAccent = 0xff709bff,
-                        kGreen = 0xff78e3bd, kShell = 0xe60d1426, kCard = 0xff141d33, kQuiet = 0x996b9aff,
+// The logo's blue on night blue. Surfaces stand out by their own tone: nothing
+// is outlined but what the controller or the keyboard is on.
+constexpr std::uint32_t kBackground = 0xff0a1122, kText = 0xfff3f6ff, kSecondary = 0xffb4bdd3, kAccent = 0xff709bff,
+                        kGreen = 0xff78e3bd, kShell = 0xff17223d, kCard = 0xff141d35, kQuietButton = 0xff26355a,
                         kRing = 0x806b9aff;
 // The logo's own blue fills the main buttons, the A button, the ranks and
 // the sign-in's steps; text on it is white.
 constexpr std::uint32_t kLogo = 0xff4d83ff, kPill = kLogo, kRank = kLogo, kInk = 0xffffffff;
 // A faint blue fill: a focused tab, button or row; and the settings' focus.
 constexpr std::uint32_t kAccentFaint = 0x40709bff, kFocus = 0xff2c3e66;
-// The edge of the header's pill and discs, the sign-in panels and buttons.
-constexpr std::uint32_t kEdge = 0x806b9aff;
 const char* const kSections[] = {"Top 10", "Reprendre", "Tous les jeux", "Luna Premium"};
 // The wall of covers, between the header and the footer.
 constexpr float kWallLeft = 64;
@@ -357,7 +356,7 @@ std::vector<Paint> LibraryScene::Draw(float width, float height)
     offset_y_ = portrait_ ? 0 : (height - 720 * scale_) / 2;
     offset_x_ = 0;
     login_count_ = 0;
-    // The Google TV's space behind every screen; no game picture (it slowed
+    // The same night behind every screen; no game picture (it slowed
     // everything down).
     SpaceBackdrop({0, 0, width, height});
     // The settings are opaque: nothing is drawn under them.
@@ -398,10 +397,9 @@ void LibraryScene::LoginButton(float y, const std::string& title, bool primary, 
     const std::size_t index = login_count_++;
     const bool focused = device_ != InputDevice::Mouse && index == login_focus_;
     const auto box = At(x, y, w, 56);
-    // The library's buttons: light like Jouer for the main one, dark otherwise,
-    // with a blue ring on focus.
-    Rect(box, primary ? kPill : (focused ? 0xff2c3e66 : kShell), 28, focused ? 3 : (primary ? 0 : 1),
-         focused ? (primary ? 0xffffffff : kAccent) : kEdge);
+    // The library's buttons: blue like Jouer for the main one, quiet otherwise,
+    // with a ring on focus.
+    Rect(box, primary ? kPill : kQuietButton, 28, focused ? 3 : 0, primary ? 0xffffffff : kAccent);
     const float text_width = Width(title, 19, Font::Bold);
     const float size = text_width > w - 24 ? 19 * (w - 24) / text_width : 19;
     Label(box, title, size, primary ? kInk : kText, Font::Bold, Align::Center);
@@ -424,12 +422,12 @@ void LibraryScene::DrawLogin()
     const auto heading = Tr("Connexion Amazon");
     Label(At(80, 96, 510, 36), heading, 20, kText, Font::Bold);
     if (portrait_)
-        Label(At(80, 130, width_ - 144, 30), Tr("Tes jeux Amazon Luna, sans navigateur, sur tous tes écrans."), 15,
+        Label(At(80, 130, width_ - 144, 30), Tr("Tes jeux Amazon Luna, manette en direct, sans navigateur."), 15,
               kSecondary);
     else
         Label(At(80 + Width(heading, 20, Font::Bold) + 14, 96, width_ - 80 - Width(heading, 20, Font::Bold) - 14 - 64,
                  36),
-              Tr("Tes jeux Amazon Luna, sans navigateur, sur tous tes écrans."), 15, kSecondary);
+              Tr("Tes jeux Amazon Luna, manette en direct, sans navigateur."), 15, kSecondary);
 
     const float top = portrait_ ? 190 : 158;
     if (!code_.empty()) DrawSignInCode(top);
@@ -437,7 +435,7 @@ void LibraryScene::DrawLogin()
     {
         const float form_w = portrait_ ? width_ - 128 : 480, form_x = 88, button_w = form_w - 48;
         const float form_height = saved_ ? 240 : 272;
-        Rect(At(64, top, form_w, form_height), kShell, 20, 1, kEdge);
+        Rect(At(64, top, form_w, form_height), kShell, 20);
         float y = top + 24;
         if (saved_)
         {
@@ -458,7 +456,7 @@ void LibraryScene::DrawLogin()
 
         const float left = portrait_ ? 64 : 576, width = width_ - left - 64, inner = left + 28, inner_width = width - 56;
         const float panel_top = portrait_ ? top + form_height + (busy_ ? 120 : 56) : top;
-        Rect(At(left, panel_top, width, 420), kShell, 20, 1, kEdge);
+        Rect(At(left, panel_top, width, 420), kShell, 20);
         Label(At(inner, panel_top + 22, inner_width, 32), Tr("Comment se connecter"), 22, kText, Font::Bold);
         const char* steps[] = {"Choisis le pays de ton compte Amazon, puis crée un code.",
                                "Scanne le QR code avec ton téléphone ou ouvre la page Amazon.",
@@ -483,7 +481,7 @@ void LibraryScene::DrawSignInCode(float top)
 {
     const float width = std::min(width_ - 128, 760.f), left = (width_ - width) / 2;
     const float inner = left + 28, inner_width = width - 56, qr_top = top + 68;
-    Rect(At(left, top, width, 432), kShell, 20, 1, kEdge);
+    Rect(At(left, top, width, 432), kShell, 20);
     Label(At(inner, top + 14, inner_width, 48), Tr("Scanne le QR code et saisis le code Amazon."), 18, kText,
           Font::Bold, Align::Left, true);
 
@@ -519,8 +517,7 @@ void LibraryScene::DrawSignInCode(float top)
     LoginButton(top + 352, Tr("Annuler"), false, [this] { Cancel(); }, left + (width - 220) / 2, 220);
 }
 
-// The Google TV's space, over the plain colour for a platform that draws
-// only that.
+// The app's night, over the plain colour for a platform that draws only that.
 void LibraryScene::SpaceBackdrop(Box box)
 {
     Rect(box, kBackground);
@@ -542,7 +539,7 @@ void LibraryScene::HeaderDisc(float x, float y, float size, const std::string& i
     const float glyph = size * .46f;
     Icon(At(x + (size - glyph) / 2, y + (size - glyph) / 2, glyph, glyph), icon, kText);
     if (!picture.empty()) Image(box, picture, size / 2);
-    Rect(box, 0, size / 2, lit ? 3.f : 1.5f, lit ? kAccent : kEdge);
+    if (lit) Rect(box, 0, size / 2, 3, kAccent);
     Clickable(At(x - 6, y - 6, size + 12, size + 12), [this, index, action](int) {
         if (busy_) return;
         zone_ = kTop;
@@ -585,11 +582,11 @@ void LibraryScene::DrawHeader()
         pill_w = std::min(860.f, std::max(320.f, right_start - left_end));
         pill_x = std::clamp((width_ - pill_w) / 2, left_end, std::max(left_end, right_start - pill_w));
     }
-    Rect(At(pill_x, pill_top, pill_w, kPillHeight), kShell, kPillHeight / 2, 1.5f, kEdge);
+    Rect(At(pill_x, pill_top, pill_w, kPillHeight), kShell, kPillHeight / 2);
     constexpr float kBumper = 48, kInset = 12;
     const auto shoulder = [&](float x, input::PadButton button, int step) {
         const auto box = At(x, pill_top + (kPillHeight - kBumper) / 2, kBumper, kBumper);
-        Rect(box, 0x26ffffff, kBumper / 2, 1, kEdge);
+        Rect(box, kQuietButton, kBumper / 2);
         Label(box, Name(button), 15, kText, Font::Bold, Align::Center);
         Clickable(At(x - 6, pill_top, kBumper + 12, kPillHeight), [this, step](int) {
             if (!busy_) OpenSection((std::min(section_, 2) + step + 3) % 3);
@@ -698,7 +695,7 @@ void LibraryScene::DrawCovers()
             if (simple_)
             {
                 const auto box = At(x + 4, y, cell_w_, cover_h_);
-                Rect(box, kCard, 17, chosen ? 3 : 1, chosen ? kAccent : kQuiet);
+                Rect(box, chosen ? kQuietButton : kShell, 17, chosen ? 3 : 0, kAccent);
                 Label(At(x + 16, y, cell_w_ - 24, cover_h_),
                       (ranked ? "#" + std::to_string(i + 1) + "  " : std::string()) + game.title, 18, kText, Font::Bold);
                 Clickable(box, [this, i](int clicks) { CoverClicked(i, clicks); });
@@ -713,7 +710,7 @@ void LibraryScene::DrawCovers()
             Rect(box, kCard, 15);
             Label(At(left + 8, top, w - 16, h), game.title, 16, kText, Font::Bold, Align::Center, true, true);
             Image(box, ResizeAmazonImageUrl(presentation.cover, 480), 15);
-            Rect(box, 0, 15, chosen ? 3.5f : 1.5f, chosen ? kAccent : kQuiet);
+            if (chosen) Rect(box, 0, 15, 3.5f, kAccent);
             if (ranked)
             {
                 const auto badge = At(left + 11, top + 11, 37, 26);
@@ -761,9 +758,9 @@ void LibraryScene::DrawFooter()
         return;
     }
 
-    // Ⓐ Jouer   Ⓧ Rechercher   Ⓨ Réglages on the right, each letter ringed
-    // like a controller button; tapped or clicked, each does it too. No hints:
-    // the screen stays light.
+    // Ⓐ Jouer   Ⓧ Rechercher   Ⓨ Réglages on the right, each letter on its
+    // round button, the one that plays in blue; tapped or clicked, each does it
+    // too. No hints: the screen stays light.
     const auto menu = MenuButtons(preferences);
     const auto a = Name(menu.swap_ab ? PadButton::B : PadButton::A);
     const auto x_button = Name(menu.swap_xy ? PadButton::Y : PadButton::X);
@@ -793,7 +790,7 @@ void LibraryScene::DrawFooter()
     {
         const float start = x;
         const auto ring = At(x, button_top, button.ring, kButton);
-        Rect(ring, kShell, kButton / 2, 2, kAccent);
+        Rect(ring, &button == &buttons.front() ? kPill : kQuietButton, kButton / 2);
         Label(ring, button.glyph, 16, kText, Font::Bold, Align::Center);
         Label(At(x += button.ring + kGap, buttons_line, button.text + 4, 32), button.title, kSize, kText, Font::Bold);
         Clickable(At(start - 6, buttons_line - 8, button.ring + kGap + button.text + 12, 48),
@@ -807,7 +804,7 @@ void LibraryScene::DrawFooter()
 
 void LibraryScene::Pill(Box box, const std::string& title, bool primary, bool focused, std::function<void()> action)
 {
-    Rect(box, primary ? kPill : kShell, 26, focused ? 3 : (primary ? 0 : 1.5f), focused ? kAccent : kEdge);
+    Rect(box, primary ? kPill : kQuietButton, 26, focused ? 3 : 0, kAccent);
     Label(box, title, primary ? 20 : 17, primary ? kInk : kText, Font::Bold, Align::Center);
     Clickable(box, [action](int) { action(); });
 }
@@ -894,7 +891,7 @@ void LibraryScene::DrawPanel()
     const float card_height = 84 + field_height + height + bar + 18;
     const float left = (width_ - width) / 2, top = keyboard ? 12.f : std::max(12.f, (height_ - card_height) / 2);
     const auto card = At(left, top, width, card_height);
-    Rect(card, kCard, 22, 1, kEdge);
+    Rect(card, kCard, 22);
     Clickable(card, [](int) {});
     Label(At(left + 28, top + 22, inner, 40), panel_title_, 24, kText, Font::Bold);
     if (panel_first_ > 0) Label(At(left + width - 44, top + 30, 20, 20), "▲", 12, kSecondary);
@@ -904,7 +901,7 @@ void LibraryScene::DrawPanel()
     if (field_ && !keyboard)
     {
         // The search field: text centred with a margin, caret at the end.
-        Rect(At(left + 28, y, inner, 50), kCard, 12, 2, kAccent);
+        Rect(At(left + 28, y, inner, 50), kQuietButton, 12, field_focused_ ? 2 : 0, kAccent);
         const bool empty = field_text_.empty();
         const bool caret = field_focused_ && (std::chrono::duration_cast<std::chrono::milliseconds>(
                                                   Clock::now().time_since_epoch()).count() / 530) % 2 == 0;
@@ -953,7 +950,7 @@ void LibraryScene::DrawPanel()
         right = x - 14;
         const auto box = At(x, top + card_height - 22 - 52, button_width, 52);
         const bool focused = i == panel_focus_ && keys && !field_focused_;
-        Rect(box, primary ? kPill : kShell, 26, focused ? 3 : (primary ? 0 : 1), focused ? kAccent : kRing);
+        Rect(box, primary ? kPill : kQuietButton, 26, focused ? 3 : 0, primary ? 0xffffffff : kAccent);
         Label(box, rows_[i].title, 17, primary ? kInk : kText, Font::Bold, Align::Center);
         Clickable(box, [this, i](int) {
             panel_focus_ = i;
@@ -1885,8 +1882,7 @@ void LibraryScene::DrawSettings()
     Clickable({0, 0, pixel_width_, pixel_height_}, [](int) {});
     Label(At(64, 32, 500, 50), Tr("Réglages"), 30, kText, Font::Bold);
     const bool close_focused = keys && settings_column_ == -1;
-    Rect(At(width_ - 64 - 150, 34, 150, 46), close_focused ? 0x33709bff : kShell, 23, close_focused ? 3 : 1,
-         close_focused ? kAccent : kRing);
+    Rect(At(width_ - 64 - 150, 34, 150, 46), kQuietButton, 23, close_focused ? 3 : 0, kAccent);
     Label(At(width_ - 64 - 150, 34, 150, 46), Tr("Fermer"), 16, kText, Font::Bold, Align::Center);
     Clickable(At(width_ - 64 - 150, 34, 150, 46), [this](int) { CloseSettings(); });
 
@@ -2140,7 +2136,7 @@ void LibraryScene::DrawMarkets()
         const float y = top + static_cast<float>(i / columns) * (kCell + kGap);
         const bool chosen = market.code == market_, focused = keys && i == market_focus_;
         const auto box = At(x, y, cell_w, kCell);
-        Rect(box, chosen ? kLogo : kShell, 18, focused ? 3 : 1.5f, focused ? (chosen ? 0xffffffff : kAccent) : kEdge);
+        Rect(box, chosen ? kLogo : kShell, 18, focused ? 3 : 0, chosen ? 0xffffffff : kAccent);
         Label(At(x + 12, y + 9, cell_w - 24, 32), market.native_name, 19, kText, Font::Bold, Align::Center);
         Label(At(x + 12, y + 41, cell_w - 24, 24), "amazon." + market.domain, 13, chosen ? kText : kSecondary,
               Font::Regular, Align::Center);
@@ -2153,7 +2149,7 @@ void LibraryScene::DrawMarkets()
     }
     const auto back = At(width_ / 2 - 110, height_ - 102, 220, 52);
     const bool back_focused = keys && market_focus_ >= markets.size();
-    Rect(back, back_focused ? 0xff2c3e66 : kShell, 26, back_focused ? 3 : 1.5f, back_focused ? kAccent : kEdge);
+    Rect(back, kQuietButton, 26, back_focused ? 3 : 0, kAccent);
     Label(back, Tr("Retour"), 17, kText, Font::Bold, Align::Center);
     Clickable(back, [this](int) { markets_ = false; });
 }
@@ -2224,10 +2220,12 @@ void LibraryScene::OfferUpdate(std::function<UpdateInfo()> find)
 {
     std::thread([this, alive = alive_, host_installs = host_.InstallsUpdates(), find = std::move(find)] {
         auto update = find();
-        if (!(host_installs ? update.Downloadable() : CanInstallUpdate(update))) return;
-        host_.Post([this, alive, update = std::move(update)] {
+        if (!update.Downloadable()) return;
+        const bool here = host_installs || CanInstallUpdate(update);
+        host_.Post([this, alive, here, update = std::move(update)] {
             if (!alive->load() || checking_updates_) return;
             offered_update_ = update;
+            offered_here_ = here;
             if (!panel_) ShowUpdateOffer();
         });
     }).detach();
@@ -2237,6 +2235,17 @@ void LibraryScene::ShowUpdateOffer()
 {
     // Taken once: « Plus tard » waits for the next start.
     const auto update = *std::exchange(offered_update_, std::nullopt);
+    // Where the app may not replace itself (a folder that is not the person's).
+    if (!offered_here_)
+    {
+        OpenPanel(Tr("Mise à jour disponible"),
+                  {{3, TrFormat("La version {} est disponible.", {update.version})},
+                   {3, Tr("Télécharge la nouvelle version sur GitHub.")},
+                   {4, Tr("Plus tard"), {}, false, [this] { ClosePanel(); }},
+                   {4, Tr("Versions GitHub"), {}, false, [this] { ClosePanel(); host_.OpenUrl(ReleasesUrl); }}},
+                  [this] { ClosePanel(); });
+        return;
+    }
     OpenPanel(Tr("Mise à jour disponible"),
               {{3, TrFormat("La version {} est disponible. L’appli la télécharge, l’installe, puis se relance toute seule.",
                             {update.version})},

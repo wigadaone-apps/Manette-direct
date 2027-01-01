@@ -51,10 +51,10 @@ struct Paint
     // around (82 %, 18 %), radius 45 % of the width, and #b06bff at 25 %
     // around (8 %, 92 %), radius 40 %. Path: `points` joined by straight
     // lines, filled with `color` when closed, its edge `stroke` wide in
-    // `stroke_color` (the on-screen keyboard's icons). Space: the starfield
-    // over the whole drawing, shown only inside `box`: deep blue-black
-    // #0b0716 with ninety small white stars, nothing else. A platform without
-    // it shows the plain colour painted first.
+    // `stroke_color` (the on-screen keyboard's icons). Space: the app's
+    // night (night_backdrop.hpp), the same picture whatever the box: only the
+    // part inside it shows. A platform without it draws nothing, over the plain
+    // colour.
     enum class Kind { Rect, Text, Image, Icon, Shade, Backdrop, Path, Space } kind = Kind::Rect;
     Box box;
     // Rect fill, text colour or icon stroke, as 0xAARRGGBB.
@@ -426,6 +426,8 @@ class LibraryScene
     std::uint64_t keys_revision_ = 0;
     bool checking_updates_ = false;
     std::optional<UpdateInfo> offered_update_;
+    // Whether the app can install it where it is.
+    bool offered_here_ = false;
 
     // Settings screen: column 0 categories, 1 rows, 2 values of a row.
     bool settings_ = false;

@@ -1,16 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // A whole game on a real Mac, without Amazon: the app's own player in its own
 // window, the stand-in for Luna (fausse_luna.hpp) sending a real H.264 video 60
-// times a second, and a virtual controller that macOS takes for a real one.
-// It measures the way from the controller to the server, lets the picture be
-// looked at, then leaves with View + Menu as a player would.
+// times a second. Twice, in full screen then in the window, to see that
+// everything comes back in place.
 //
-//   partie <folder for the pictures> [no-pad]
+//   partie <folder for the pictures>
+//
+// With « manette », a virtual controller that macOS takes for a real one plays
+// too, and the way from it to the server is measured. macOS only allows that to
+// a program signed with a paid developer account and the right in
+// manette_virtuelle.plist.
 
 #include "../fausse_luna.hpp"
 #include "manette_virtuelle.hpp"
 
-#include "controller_rumble.hpp"
+#include "core/i18n.hpp"
 #include "core/playback_preferences.hpp"
 #include "core/runtime_journal.hpp"
 #include "macos_player.hpp"
@@ -232,7 +236,7 @@ int main(int count, char** arguments)
     {
         setvbuf(stdout, nullptr, _IOLBF, 0);
         const std::string folder = count > 1 ? arguments[1] : ".";
-        const bool with_pad = !(count > 2 && std::string(arguments[2]) == "no-pad");
+        const bool with_pad = count > 2 && std::string(arguments[2]) == "manette";
         std::filesystem::create_directories(folder);
         const auto data = std::filesystem::absolute(folder) / "donnees";
         setenv("MANETTE_DATA_DIR", data.c_str(), 1);
@@ -241,6 +245,7 @@ int main(int count, char** arguments)
             std::system(("/usr/sbin/screencapture -x '" + path + "'").c_str());
         };
 
+        lunanx::SetUiLanguage("fr");
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
         [NSApp finishLaunching];
@@ -297,7 +302,6 @@ int main(int count, char** arguments)
             game.play_token = "jeton";
 
             Delays delays;
-            bool rumble = false;
             double used = 0;
             std::thread player([&] {
                 if (!direct)
@@ -324,13 +328,15 @@ int main(int count, char** arguments)
                 server.SendRumble(200, 90);
                 std::this_thread::sleep_for(300ms);
                 server.SendRumble(0, 0);
-                rumble = true;
-                if (pad) pad->Press(essai::kView | essai::kMenu);
-                const auto held = Clock::now();
-                while (lunaone::apple::Playing() && Clock::now() - held < 8s) std::this_thread::sleep_for(20ms);
-                std::printf("View + Menu tenus : partie %s après %.1f s\n", lunaone::apple::Playing() ? "toujours là" : "quittée",
-                            std::chrono::duration<double>(Clock::now() - held).count());
-                if (pad) pad->Press(0);
+                if (pad)
+                {
+                    pad->Press(essai::kView | essai::kMenu);
+                    const auto held = Clock::now();
+                    while (lunaone::apple::Playing() && Clock::now() - held < 8s) std::this_thread::sleep_for(20ms);
+                    Check(!lunaone::apple::Playing(), "View + Menu tenus quittent la partie");
+                    pad->Press(0);
+                }
+                // ⌘Q, sinon.
                 if (lunaone::apple::Playing()) OnMain(^{ lunaone::apple::LeaveGame(); });
             });
             std::string error;

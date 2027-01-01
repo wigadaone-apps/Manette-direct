@@ -14,11 +14,12 @@
 #include "../desktop/runtime.hpp"
 #include "core/i18n.hpp"
 #include "core/playback_preferences.hpp"
+#include "core/self_update.hpp"
 #include "luna/cookie_jar.hpp"
 #include "ui/artwork_memory.hpp"
 #include "ui/image_cache.hpp"
 #include "ui/library_scene.hpp"
-#include "ui/space_stars.hpp"
+#include "ui/night_backdrop.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -201,8 +202,9 @@ class Host final : public lunanx::ui::SceneHost
 
 @implementation LunaSceneView
 {
-    std::vector<lunanx::ui::Star> _stars;
-    NSSize _starsSize;
+    // The backdrop at the window's size, made once for each.
+    CGImageRef _night;
+    NSSize _nightSize;
     NSTrackingArea* _tracking;
     CGFloat _wheelRows;
 }
@@ -227,11 +229,49 @@ class Host final : public lunanx::ui::SceneHost
     [self addTrackingArea:_tracking];
 }
 
+- (void)dealloc { CGImageRelease(_night); }
+
+- (void)viewDidEndLiveResize
+{
+    [super viewDidEndLiveResize];
+    self.needsDisplay = YES;
+}
+
+- (void)drawNight:(CGContextRef)context box:(NSRect)box
+{
+    const NSSize size = self.bounds.size;
+    // While the window is being resized, the last one stretches.
+    if (!_night || (!NSEqualSizes(_nightSize, size) && !self.inLiveResize))
+    {
+        const CGFloat pixel = self.window.backingScaleFactor ?: 1;
+        const int width = std::max(1, static_cast<int>(size.width * pixel)), height = std::max(1, static_cast<int>(size.height * pixel));
+        const auto pixels = lunanx::ui::NightBackdrop(width, height);
+        NSData* data = [NSData dataWithBytes:pixels.data() length:pixels.size()];
+        CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
+        CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        CGImageRelease(_night);
+        _night = CGImageCreate(width, height, 8, 32, static_cast<size_t>(width) * 4, space,
+                               static_cast<CGBitmapInfo>(kCGImageAlphaNoneSkipFirst) | kCGBitmapByteOrder32Little, provider, nullptr, false,
+                               kCGRenderingIntentDefault);
+        _nightSize = size;
+        CGColorSpaceRelease(space);
+        CGDataProviderRelease(provider);
+    }
+    CGContextSaveGState(context);
+    CGContextClipToRect(context, box);
+    // Upright in a view whose y goes down.
+    CGContextTranslateCTM(context, 0, size.height);
+    CGContextScaleCTM(context, 1, -1);
+    CGContextSetInterpolationQuality(context, kCGInterpolationNone);
+    CGContextDrawImage(context, CGRectMake(0, 0, size.width, size.height), _night);
+    CGContextRestoreGState(context);
+}
+
 - (void)drawRect:(NSRect)dirty
 {
     auto context = NSGraphicsContext.currentContext.CGContext;
     const NSSize size = self.bounds.size;
-    [Colour(lunanx::ui::kSpaceSky) setFill];
+    [Colour(lunanx::ui::kNight) setFill];
     NSRectFill(self.bounds);
     if (!_scene) return;
     LunaScene* controller = _controller;
@@ -290,27 +330,7 @@ class Host final : public lunanx::ui::SceneHost
                respectFlipped:YES hints:nil];
             break;
         }
-        case Paint::Kind::Space:
-        {
-            // Ninety still stars over the whole window: only those inside the box show.
-            if (!NSEqualSizes(_starsSize, size))
-            {
-                _stars = lunanx::ui::SpaceStars(static_cast<float>(size.width), static_cast<float>(size.height));
-                _starsSize = size;
-            }
-            CGContextSaveGState(context);
-            CGContextClipToRect(context, box);
-            [Colour(lunanx::ui::kSpaceSky) setFill];
-            NSRectFill(box);
-            for (const auto& star : _stars)
-            {
-                [Colour(star.color) setFill];
-                [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(star.x - star.radius, star.y - star.radius,
-                                                                   2 * star.radius, 2 * star.radius)] fill];
-            }
-            CGContextRestoreGState(context);
-            break;
-        }
+        case Paint::Kind::Space: [self drawNight:context box:box]; break;
         case Paint::Kind::Path:
         {
             if (paint.points.size() < 2) break;
@@ -555,7 +575,10 @@ class Host final : public lunanx::ui::SceneHost
     _artworkQueue.maxConcurrentOperationCount = 4;
     _artworkQueue.qualityOfService = NSQualityOfServiceUserInitiated;
 
-    NSSize size = NSMakeSize(1280, 720);
+    // 1280 × 720, less on a screen too small for it.
+    const NSSize room = NSScreen.mainScreen ? NSScreen.mainScreen.visibleFrame.size : NSMakeSize(1440, 900);
+    const CGFloat fits = std::min<CGFloat>({1, room.width * .94 / 1280, (room.height - 28) * .96 / 720});
+    NSSize size = NSMakeSize(std::round(1280 * fits), std::round(720 * fits));
     // MANETTE_APERCU_TAILLE=900x1300 opens another shape of window.
     if (NSString* asked = environment[@"MANETTE_APERCU_TAILLE"])
         if (NSArray<NSString*>* parts = [asked componentsSeparatedByString:@"x"]; parts.count == 2)
@@ -566,7 +589,7 @@ class Host final : public lunanx::ui::SceneHost
     _window.title = @"Manette Directe";
     _window.contentMinSize = NSMakeSize(640, 480);
     _window.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
-    _window.backgroundColor = Colour(lunanx::ui::kSpaceSky);
+    _window.backgroundColor = Colour(lunanx::ui::kNight);
     _window.delegate = self;
     _window.releasedWhenClosed = NO;
     __weak LunaScene* weakSelf = self;
@@ -901,6 +924,7 @@ int main()
             // Outside Applications, macOS may run the app from a place where it
             // cannot update itself: it offers to move there first.
             if (lunaone::apple::MovedToApplications()) return 0;
+            lunanx::ForgetPastUpdates();
             auto delegate = [LunaScene new];
             NSApp.delegate = delegate;
             [NSApp run];

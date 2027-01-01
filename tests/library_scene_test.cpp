@@ -53,7 +53,7 @@ class Host final : public ui::SceneHost
     bool CopyText(const std::string& text) override { copied = text; return clipboard; }
     std::string DeviceCountry() override { return country; }
     void Quit() override { quit = true; }
-    bool InstallsUpdates() override { return true; }
+    bool InstallsUpdates() override { return installs; }
     void InstallUpdate(const UpdateInfo& update) override { installed = update.version; }
     std::string SystemStatus() override { return "12:00 · LAN"; }
 
@@ -66,7 +66,7 @@ class Host final : public ui::SceneHost
     int redraws = 0;
     bool fullscreen = false;
     bool touch = false;
-    bool quit = false;
+    bool quit = false, installs = true;
     std::string installed;
 };
 
@@ -214,7 +214,7 @@ int main()
         assert(cross->box.x > 640 && settings->box.x + settings->box.w > 1180);
         const auto ringed = [&](const auto& glyph) {
             return std::ranges::any_of(paints, [&](const auto& paint) {
-                return paint.kind == ui::Paint::Kind::Rect && paint.stroke > 0 && paint.box.x == glyph->box.x &&
+                return paint.kind == ui::Paint::Kind::Rect && paint.stroke <= 0 && (paint.color >> 24) == 0xff && paint.box.x == glyph->box.x &&
                        paint.box.w == glyph->box.w;
             });
         };
@@ -584,6 +584,15 @@ int main()
         assert(HasText(scene.Draw(1280, 720), "Rechercher un jeu"));
         while (!HasText(scene.Draw(1280, 720), "Mise à jour disponible")) assert(scene.Escape());
         assert(scene.Escape() && !scene.PanelOpen());
+        // Where the app may not replace itself: GitHub's page instead.
+        Host outside;
+        outside.installs = false;
+        ui::LibraryScene elsewhere(outside);
+        elsewhere.ShowGames(std::make_shared<luna::LunaClient>(luna::CookieJar {}), games);
+        elsewhere.OfferUpdate([newer] { return newer; });
+        outside.RunNextTask();
+        assert(HasText(elsewhere.Draw(1280, 720), "La version 2.1 est disponible.") &&
+               HasText(elsewhere.Draw(1280, 720), "Versions GitHub") && elsewhere.Escape() && !elsewhere.PanelOpen());
         // Nothing newer, or no release file for this Mac.
         scene.OfferUpdate([] { return UpdateInfo {}; });
         UpdateInfo bare;

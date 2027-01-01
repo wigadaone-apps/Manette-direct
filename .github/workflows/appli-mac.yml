@@ -12,7 +12,7 @@ permissions:
 
 concurrency:
   group: appli-mac-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   appli:
@@ -30,7 +30,7 @@ jobs:
           test -n "$version"
           echo "VERSION=$version" >> "$GITHUB_ENV"
           echo "Version $version"
-          sw_vers; uname -m; xcodebuild -version; csrutil status
+          sw_vers; uname -m; xcodebuild -version
 
       - name: Compiler
         run: |
@@ -48,32 +48,28 @@ jobs:
       - name: Une partie entière
         run: |
           set -euo pipefail
-          partie=$(find build -type f -name partie -perm -u+x | head -1)
-          codesign --force --sign - --entitlements tests/apple/manette_virtuelle.plist "$partie"
-          if ! "$partie" apercus; then
-            # Une machine qui refuse la manette virtuelle joue quand même la partie.
-            codesign --force --sign - "$partie"
-            "$partie" apercus no-pad
-          fi
+          "$(find build -type f -name partie -perm -u+x | head -1)" apercus
 
       - name: Images de l'appli
-        if: always()
         run: |
           set -euo pipefail
           mkdir -p apercus
           appli="build/Manette Directe.app/Contents/MacOS/Manette Directe"
           voir() { # nom, secondes, variables…
             local nom=$1 duree=$2; shift 2
-            env MANETTE_DATA_DIR="$PWD/apercus/donnees-$nom" MANETTE_APERCU="$PWD/apercus/$nom.png" "$@" "$appli" & local p=$!
+            env MANETTE_DATA_DIR="$PWD/apercus/donnees-$nom" MANETTE_APERCU="$PWD/apercus/$nom.png" "$@" \
+              "$appli" -AppleLocale fr_FR -AppleLanguages '(fr)' & local p=$!
             sleep "$duree"
             kill -0 $p || { echo "L'appli s'est arrêtée : $nom"; return 1; }
             kill $p; wait $p || true
             test -s "apercus/$nom.png"
           }
-          voir connexion 6
+          voir connexion 5
+          voir pays 6 MANETTE_APERCU_TOUCHES=up,enter
           voir bibliotheque 9 MANETTE_APERCU_DEMO=1
-          voir reglages 8 MANETTE_APERCU_DEMO=1 MANETTE_APERCU_TOUCHES=menu
-          voir fiche 10 MANETTE_APERCU_DEMO=1 MANETTE_APERCU_TOUCHES=down,wait,enter
+          voir reglages 7 MANETTE_APERCU_DEMO=1 MANETTE_APERCU_TOUCHES=menu,right
+          voir manette 7 MANETTE_APERCU_DEMO=1 MANETTE_APERCU_TOUCHES=menu,down
+          voir recherche 7 MANETTE_APERCU_DEMO=1 MANETTE_APERCU_TOUCHES=search
 
       - name: Empaqueter
         run: |
@@ -82,10 +78,89 @@ jobs:
           ditto -c -k --norsrc --keepParent "build/Manette Directe.app" "livraison/Manette-Directe-$VERSION-macOS.zip"
           (cd livraison && shasum -a 256 *.zip > SHA256SUMS.txt && cat SHA256SUMS.txt && ls -la)
 
-      - name: Images dans le journal (branches de travail)
-        if: always() && github.ref != 'refs/heads/main'
+      - name: Publier
+        id: publication
+        if: github.ref == 'refs/heads/main'
         run: |
-          for image in apercus/*.png; do
+          set -euo pipefail
+          if gh release view "v$VERSION" > /dev/null 2>&1; then
+            echo "La version $VERSION est déjà publiée."
+            exit 0
+          fi
+          precedente=$(gh release view --json tagName --jq .tagName 2> /dev/null || true)
+          awk '/^## /{n++} n==1 && !/^## /' CHANGELOG.md > notes.md
+          gh release create "v$VERSION" --target "$GITHUB_SHA" --title "Manette Directe $VERSION" --notes-file notes.md \
+            --latest livraison/*.zip livraison/SHA256SUMS.txt
+          echo "publiee=oui" >> "$GITHUB_OUTPUT"
+          echo "precedente=$precedente" >> "$GITHUB_OUTPUT"
+
+      # La version d'avant, installée dans Applications, doit trouver celle-ci sur
+      # GitHub à son démarrage, l'installer, se fermer et se relancer.
+      - name: La mise à jour au démarrage
+        id: maj
+        if: steps.publication.outputs.publiee == 'oui'
+        env:
+          PRECEDENTE: ${{ steps.publication.outputs.precedente }}
+        run: |
+          set -euo pipefail
+          cible="/Applications/Manette Directe.app"
+          version_de() { /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$1/Contents/Info.plist" 2> /dev/null || true; }
+          mkdir -p ancienne
+          if [ -n "$PRECEDENTE" ]; then
+            gh release download "$PRECEDENTE" --pattern '*-macOS.zip' --dir ancienne
+            ditto -x -k ancienne/*.zip ancienne
+          else
+            cmake -S . -B build -DMANETTE_VERSION=1.9.9 > /dev/null
+            cmake --build build --target manette_appli
+            codesign --force --sign - "build/Manette Directe.app"
+            ditto "build/Manette Directe.app" "ancienne/Manette Directe.app"
+          fi
+          essai() {
+            rm -rf "$cible" "$PWD/apercus/donnees-maj"
+            ditto "ancienne/Manette Directe.app" "$cible"
+            echo "Installée au départ : $(version_de "$cible")"
+            # GitHub compte les questions par adresse, et celle-ci est partagée.
+            curl -s https://api.github.com/rate_limit | grep -A3 '"core"' | tr -d '\n'; echo
+            MANETTE_DATA_DIR="$PWD/apercus/donnees-maj" MANETTE_APERCU="$PWD/apercus/maj.png" MANETTE_APERCU_DEMO=1 \
+              MANETTE_APERCU_MAJ=1 MANETTE_APERCU_TOUCHES=wait,wait,wait,wait,wait,wait,enter \
+              "$cible/Contents/MacOS/Manette Directe" -AppleLocale fr_FR -AppleLanguages '(fr)' & local avant=$!
+            sleep 7
+            cp apercus/maj.png apercus/maj-proposition.png
+            for _ in $(seq 60); do
+              [ "$(version_de "$cible")" = "$VERSION" ] && ! kill -0 $avant 2> /dev/null && break
+              sleep 1
+            done
+            echo "Installée à la fin : $(version_de "$cible")"
+            kill $avant 2> /dev/null || true
+            [ "$(version_de "$cible")" = "$VERSION" ] || return 1
+            codesign --verify --deep --strict "$cible" || return 1
+            for _ in $(seq 20); do pgrep -x "Manette Directe" > /dev/null && break; sleep 1; done
+            sleep 3
+            pgrep -lx "Manette Directe" || return 1
+            screencapture -x apercus/maj-relancee.png || true
+            ls -la /Applications | grep -i manette
+            if ls -d /Applications/.ManetteDirecte-maj-* 2> /dev/null; then echo "Il reste des fichiers de la mise à jour."; return 1; fi
+            pkill -x "Manette Directe"
+          }
+          for i in 1 2 3; do
+            if essai; then echo "MISE À JOUR PROUVÉE : de $(version_de "ancienne/Manette Directe.app") à $VERSION"; exit 0; fi
+            pkill -x "Manette Directe" || true
+            echo "Essai $i sans succès"; sleep 90
+          done
+          exit 1
+
+      # Une version que les applis installées ne sauraient pas prendre n'est pas proposée.
+      - name: Retirer une version qui ne s'installe pas
+        if: failure() && steps.publication.outputs.publiee == 'oui'
+        run: gh release edit "v$VERSION" --prerelease --latest=false
+
+      - name: Images dans le journal
+        if: always()
+        run: |
+          shopt -s nullglob
+          images=(apercus/*.png)
+          [ "$GITHUB_REF" = refs/heads/main ] && images=(apercus/maj-*.png)
+          for image in "${images[@]}"; do
             nom=$(basename "$image" .png)
             sips -s format jpeg -s formatOptions 75 -Z 1400 "$image" --out "$nom.jpg" > /dev/null
             echo "IMAGE $nom"; base64 -i "$nom.jpg" | fold -w 3000; echo; echo "FIN $nom"

@@ -14,4 +14,8 @@ bool CanInstallUpdate(const UpdateInfo& update);
 // caller quits right after. On failure it throws a translated message and
 // leaves the installed version as it was.
 void InstallUpdate(const UpdateInfo& update);
+
+// Removes what an update cut short left beside the app. At the start, before
+// any other: one app runs at a time.
+void ForgetPastUpdates();
 } // namespace lunanx

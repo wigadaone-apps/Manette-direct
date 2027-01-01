@@ -17,6 +17,7 @@
 #include <fstream>
 #include <mach-o/dyld.h>
 #include <spawn.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <system_error>
 #include <unistd.h>
@@ -50,6 +51,16 @@ fs::path InstalledBundle()
 }
 
 bool Writable(const fs::path& path) { return access(path.c_str(), W_OK) == 0; }
+
+// The app's own bundle: macOS (App Management) answers no to access() for it,
+// whoever asks, yet lets an app move its own bundle away. Whose it is says it all.
+bool Ours(const fs::path& bundle)
+{
+    struct stat info {};
+    return stat(bundle.c_str(), &info) == 0 && info.st_uid == geteuid() && (info.st_mode & S_IWUSR);
+}
+
+constexpr char kWork[] = ".ManetteDirecte-maj-";
 
 std::vector<char*> Pointers(const std::vector<std::string>& arguments)
 {
@@ -99,8 +110,8 @@ void Replace(const fs::path& payload, const fs::path& bundle, const fs::path& wo
     }
 }
 
-// A small helper outlives this process: it waits for it to end, removes the
-// old version and opens the new one.
+// A small helper outlives this process: it waits for it to end, removes what
+// would be left of the old version and opens the new one.
 void Restart(const fs::path& bundle, const fs::path& work)
 {
     const std::string script =
@@ -124,7 +135,18 @@ bool CanInstallUpdate(const UpdateInfo& update)
     // Moving the bundle needs write access to it and to its folder; a copy
     // macOS runs from a read-only place has neither.
     const auto bundle = InstalledBundle();
-    return !bundle.empty() && Writable(bundle.parent_path()) && Writable(bundle);
+    return !bundle.empty() && Writable(bundle.parent_path()) && (Ours(bundle) || Writable(bundle));
+}
+
+void ForgetPastUpdates()
+{
+    const auto bundle = InstalledBundle();
+    if (bundle.empty()) return;
+    std::error_code ignored;
+    std::vector<fs::path> leftovers;
+    for (const auto& entry : fs::directory_iterator(bundle.parent_path(), ignored))
+        if (entry.path().filename().string().starts_with(kWork)) leftovers.push_back(entry.path());
+    for (const auto& leftover : leftovers) fs::remove_all(leftover, ignored);
 }
 
 void InstallUpdate(const UpdateInfo& update)
@@ -133,7 +155,7 @@ void InstallUpdate(const UpdateInfo& update)
     const auto data = DownloadUpdate(update);
     const auto bundle = InstalledBundle();
     // Beside the app, so that moving it never crosses from one disk to another.
-    const auto work = bundle.parent_path() / (".ManetteDirecte-maj-" + std::to_string(getpid()));
+    const auto work = bundle.parent_path() / (kWork + std::to_string(getpid()));
     std::error_code ignored;
     fs::remove_all(work, ignored);
     try
@@ -145,13 +167,22 @@ void InstallUpdate(const UpdateInfo& update)
             file.write(data.data(), static_cast<std::streamsize>(data.size()));
             if (!file) Fail();
         }
-        Run({"/usr/bin/ditto", "-x", "-k", archive.string(), (work / "files").string()});
+        {
+            // The app's own files are private; the app itself is for everyone on this Mac.
+            const auto before = umask(0022);
+            try { Run({"/usr/bin/ditto", "-x", "-k", archive.string(), (work / "files").string()}); }
+            catch (...) { umask(before); throw; }
+            umask(before);
+        }
         const auto payload = Payload(work / "files");
         if (payload.empty()) Fail();
         // Its signature must match what was unpacked, or macOS would refuse to
         // open it once in place.
         Run({"/usr/bin/codesign", "--verify", "--deep", "--strict", payload.string()});
         Replace(payload, bundle, work);
+        // The old version goes now, by the app it was: macOS lets no one else
+        // touch it as freely. What this process still uses of it stays readable.
+        fs::remove_all(work, ignored);
         Restart(bundle, work);
     }
     catch (const fs::filesystem_error&)
@@ -172,6 +203,7 @@ void InstallUpdate(const UpdateInfo& update)
 namespace lunanx
 {
 bool CanInstallUpdate(const UpdateInfo&) { return false; }
+void ForgetPastUpdates() {}
 void InstallUpdate(const UpdateInfo&)
 {
     throw std::runtime_error(Tr("Télécharge la nouvelle version sur GitHub."));

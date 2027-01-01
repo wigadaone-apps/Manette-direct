@@ -211,7 +211,7 @@ static std::string CheckRelease(std::string_view installed, UpdateInfo& update)
         }
         return current + Tr(*remote > *local ? "Mise à jour disponible" :
                             *remote < *local ? "Version installée plus récente que la version publique" :
-                                               "LunaONE est à jour") +
+                                               "Manette Directe est à jour") +
             " (" + DisplayVersion(*remote) + ")";
     }
     catch (const std::exception&)
