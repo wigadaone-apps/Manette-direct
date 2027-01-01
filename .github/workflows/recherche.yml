@@ -6,13 +6,5 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
-      - name: Manettes connues de macOS
+      - name: Ultimate 3
         run: python3 chercher.py
-      - name: Manette virtuelle sans droit, en administrateur
-        run: |
-          clang -fobjc-arc -framework Foundation -framework AppKit -framework GameController -framework IOKit virtuelle.m -o virtuelle
-          codesign --force --sign - virtuelle
-          ./virtuelle & p=$!; sleep 8; kill $p 2>/dev/null || true; wait $p || echo "fin: $?"
-          echo "--- administrateur"
-          sudo ./virtuelle & p=$!; sleep 25; sudo pkill -x virtuelle || true; wait $p || echo "fin: $?"
-          log show --last 1m --predicate 'eventMessage CONTAINS[c] "virtuelle" OR eventMessage CONTAINS[c] "HIDUserDevice"' 2>/dev/null | tail -20 | cut -c1-300 || true

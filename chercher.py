@@ -1,29 +1,15 @@
-import glob, os, plistlib, sys
+import glob, json, os, plistlib
 base = glob.glob("/System/Library/AssetsV2/PreinstalledAssetsV2/RequiredByOs/com_apple_MobileAsset_GameController_DB1/*.asset/AssetData")[0]
-for b in ("Custom", "SDL"):
-    root = f"{base}/GameControllers-{b}.bundle"
-    d = plistlib.load(open(root + "/Info.plist", "rb"))
-    print("==", b, {k: (v if not isinstance(v, (dict, list)) else type(v).__name__ + str(len(v))) for k, v in d.items()})
-    hits = []
-    def walk(o, path=""):
-        if isinstance(o, dict):
-            if any(isinstance(v, int) and not isinstance(v, bool) and v == 0x2dc8 for v in o.values()):
-                hits.append((path, o))
-            for k, v in o.items(): walk(v, path + "/" + k)
-        elif isinstance(o, list):
-            for i, v in enumerate(o): walk(v, path + f"[{i}]")
-    walk(d)
-    print(len(hits), "entrées 8BitDo")
-    for path, o in hits:
-        print(path, {k: (hex(v) if isinstance(v, int) and not isinstance(v, bool) else v) for k, v in o.items()})
-    files = set()
-    for path, o in hits:
+root = f"{base}/GameControllers-Custom.bundle"
+d = plistlib.load(open(root + "/Info.plist", "rb"))
+for o in d["Devices"]:
+    if o.get("IOPropertyMatch", {}).get("ProductID") == 0x202f:
+        print("ULTIMATE3", json.dumps(o, default=str))
         for v in o.values():
             if isinstance(v, str):
-                for f in glob.glob(root + "/**/" + os.path.basename(v) + "*", recursive=True):
-                    files.add(f)
-    for f in sorted(files)[:6]:
-        print("-- fichier", f.replace(root, ""))
-        if os.path.isfile(f):
-            try: print(str(plistlib.load(open(f, "rb")))[:6000])
-            except Exception as e: print("?", e)
+                for f in glob.glob(root + "/**/" + v, recursive=True) + glob.glob(root + "/**/" + v + ".plist", recursive=True) + glob.glob(root + "/" + v + "/**", recursive=True):
+                    if os.path.isfile(f):
+                        t = json.dumps(plistlib.load(open(f, "rb")), default=str)
+                        print("FICHIER", f.replace(root, ""), len(t))
+                        for i in range(0, len(t), 3000): print("PLIST", t[i:i+3000])
+print(sorted(os.path.relpath(f, root) for f in glob.glob(root + "/Personalities/8BitDo/**/*.plist", recursive=True)))
