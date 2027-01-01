@@ -3,21 +3,14 @@ on: push
 jobs:
   recherche:
     runs-on: macos-26
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
-      - name: Le fichier publié, tel que téléchargé
+      - name: Le code de connexion
         run: |
           set -euo pipefail
-          mkdir -p t && cd t
           curl -sSfL -o m.zip https://github.com/wigadaone-apps/Manette-direct/releases/download/v2.0.1/Manette-Directe-2.0.1-macOS.zip
-          ls -la m.zip; shasum -a 256 m.zip
-          curl -sSfL https://github.com/wigadaone-apps/Manette-direct/releases/latest/download/SHA256SUMS.txt
           ditto -x -k m.zip .
-          codesign -dv --verbose=2 "Manette Directe.app" 2>&1 | head -12
-          spctl -a -vv "Manette Directe.app" 2>&1 || true
-          otool -L "Manette Directe.app/Contents/MacOS/Manette Directe" | head -40
-          vtool -show-build "Manette Directe.app/Contents/MacOS/Manette Directe" | head -12
-          MANETTE_DATA_DIR="$PWD/d" MANETTE_APERCU="$PWD/code.png" MANETTE_APERCU_TOUCHES=enter \
+          MANETTE_DATA_DIR="$PWD/d" MANETTE_APERCU="$PWD/code.png" MANETTE_APERCU_TOUCHES=down,enter \
             "Manette Directe.app/Contents/MacOS/Manette Directe" -AppleLocale fr_FR -AppleLanguages '(fr)' & p=$!
           sleep 12; kill $p; wait $p || true
           sips -s format jpeg -s formatOptions 75 -Z 1400 code.png --out code.jpg > /dev/null
