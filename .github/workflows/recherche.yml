@@ -1,0 +1,32 @@
+name: Recherche
+on: push
+jobs:
+  recherche:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - name: Machine
+        run: |
+          csrutil status || true
+          sysctl -a 2>/dev/null | grep -i -E "amfi|hw.model|machdep.cpu.brand|hw.ncpu|hw.memsize" || true
+          nvram boot-args 2>/dev/null || true
+          system_profiler SPDisplaysDataType | head -40
+          id
+      - name: Manettes connues de macOS
+        run: |
+          ls -la /System/Library/Frameworks/GameController.framework/Versions/A/ /System/Library/Frameworks/GameController.framework/Versions/A/Resources 2>/dev/null | head -80
+          ls -la /System/Library/GameController 2>/dev/null || true
+          find /System/Library /Library -maxdepth 7 -iname "*GameController*" 2>/dev/null | head -60
+          for d in /System/Library/AssetsV2/*ame*ontroller* /System/Library/GameController; do [ -e "$d" ] && find "$d" | head -60; done
+          echo "--- fichiers qui parlent de 8BitDo ou de 11720"
+          find /System/Library/GameController /System/Library/Frameworks/GameController.framework /System/Library/PrivateFrameworks/GameController* /System/Library/AssetsV2/*ame*ontroller* -type f 2>/dev/null | while read -r f; do
+            if plutil -convert xml1 -o - "$f" 2>/dev/null | grep -qiE "8bitdo|11720"; then echo "plist: $f"; elif strings -a "$f" 2>/dev/null | grep -qi "8bitdo"; then echo "texte: $f"; fi
+          done | head -40
+      - name: Manette virtuelle
+        run: |
+          clang -fobjc-arc -framework Foundation -framework AppKit -framework GameController -framework IOKit virtuelle.m -o virtuelle
+          codesign --force --sign - --entitlements droits.plist virtuelle
+          ./virtuelle & p=$!; sleep 25; kill $p 2>/dev/null || true; wait $p || echo "fin: $?"
+          echo "--- en administrateur"
+          sudo ./virtuelle & p=$!; sleep 25; sudo pkill -f ./virtuelle || true; wait $p || echo "fin: $?"
