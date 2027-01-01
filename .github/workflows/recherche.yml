@@ -1,17 +1,23 @@
 name: Recherche
 on: push
 jobs:
-  recherche:
+  box:
     runs-on: macos-26
     timeout-minutes: 10
     steps:
-      - name: Le code de connexion
+      - uses: actions/checkout@v5
+      - name: Box
         run: |
-          set -euo pipefail
-          curl -sSfL -o m.zip https://github.com/wigadaone-apps/Manette-direct/releases/download/v2.0.1/Manette-Directe-2.0.1-macOS.zip
-          ditto -x -k m.zip .
-          MANETTE_DATA_DIR="$PWD/d" MANETTE_APERCU="$PWD/code.png" MANETTE_APERCU_TOUCHES=down,enter \
-            "Manette Directe.app/Contents/MacOS/Manette Directe" -AppleLocale fr_FR -AppleLanguages '(fr)' & p=$!
-          sleep 12; kill $p; wait $p || true
-          sips -s format jpeg -s formatOptions 75 -Z 1400 code.png --out code.jpg > /dev/null
-          echo "IMAGE code"; base64 -i code.jpg | fold -w 3000; echo; echo "FIN code"
+          sw_vers
+          clang++ -std=c++23 -O2 -I . router_timer.cpp essai_box.cpp -o box
+          echo "== le réseau de cette machine"
+          netstat -rn -f inet | head -8
+          ping -c 3 -t 4 -m 1 1.1.1.1 || true
+          GW=$(route -n get default | awk '/gateway/{print $2}')
+          ping -c 3 -t 4 "$GW" || true
+          ./box 1.1.1.1
+          echo "== une route qui revient à la machine elle-même, qui fait la box"
+          sudo sysctl -w net.inet.ip.forwarding=1
+          sudo route -n add -net 10.99.0.0/16 127.0.0.1
+          ping -c 3 -t 4 -m 1 10.99.0.5 || true
+          ./box 10.99.0.5
