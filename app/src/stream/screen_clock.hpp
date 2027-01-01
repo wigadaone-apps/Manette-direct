@@ -66,12 +66,13 @@ class ScreenClock
             return;
         }
         strays_ = 0;
-        // The beat follows each tick a little, its period much less: what
-        // wavers in a single tick is smoothed out.
-        const double follow = ticks_ < 20 ? .5 : .08;
-        beat_ = *beat_ + Back(count * period_ + error * follow);
-        if (count >= 1) period_ = std::clamp(period_ + error * (ticks_ < 20 ? .05 : .002) / count, nominal_ * .98, nominal_ * 1.02);
         ++ticks_;
+        // The straight line that fits all the ticks so far, then the last few
+        // seconds of them: what wavers in a single tick is smoothed out.
+        const double n = ticks_;
+        const double follow = std::max(.03, 2 * (2 * n - 1) / (n * (n + 1))), adjust = std::max(.0003, 6 / (n * (n + 1)));
+        beat_ = *beat_ + Back(count * period_ + error * follow);
+        if (count >= 1) period_ = std::clamp(period_ + error * adjust / count, nominal_ * .98, nominal_ * 1.02);
     }
 
     // A picture put on a refresh by the system itself: the real moment.
@@ -107,7 +108,7 @@ class ScreenClock
   private:
     static constexpr std::size_t kSamples = 32;
     // In nanoseconds: beyond, the two sources do not tell the same story.
-    static constexpr double kSteady = 500'000;
+    static constexpr double kSteady = 700'000;
 
     static double Of(Duration time) { return std::chrono::duration<double, std::nano>(time).count(); }
     static Duration Back(double nanoseconds)

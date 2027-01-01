@@ -208,19 +208,20 @@ void Print(const char* name, const Result& result)
 int main()
 {
     // The clock: a beat that wavers, at a rate that is not quite the nominal one,
-    // gives the real refreshes to a tenth of a millisecond.
-    for (const double period : {1000.0 / 60, 16.69, 16.64})
+    // gives the real refreshes to a tenth of a millisecond; to less than half of one
+    // when the beat itself is half a millisecond wrong either way.
+    for (const auto& [period, wrong] : {std::pair {1000.0 / 60, .05}, {16.69, .05}, {16.64, .05}, {16.69, .5}, {16.6, .3}})
     {
         ScreenClock clock(16'666'667ns);
         std::mt19937 random(5);
-        std::normal_distribution<double> waver(0, .05);
+        std::normal_distribution<double> waver(0, wrong);
         double worst = 0;
         for (int i = 0; i < 3600; ++i)
         {
             const double refresh = 7 + i * period;
             // One tick in fifty goes missing.
             if (i % 50) clock.Tick(At(refresh + 6.3 + waver(random)));
-            if (i > 30 && i < 90) clock.Confirm(At(refresh + waver(random) / 3));
+            if (i > 30 && i < 150) clock.Confirm(At(refresh + std::clamp(waver(random), -.05, .05) / 3));
             if (i < 40) assert(!clock.Ready(At(refresh)));
             if (i > 300)
             {
@@ -230,8 +231,8 @@ int main()
                 worst = std::max(worst, std::abs(Of(clock.Nearest(At(refresh + period * .6))) - (refresh + period)));
             }
         }
-        std::printf("Horloge de l'écran, %.2f ms : à %.3f ms près\n", period, worst);
-        assert(worst < .1);
+        std::printf("Horloge de l'écran, %.2f ms, battement à %.2f ms près : à %.3f ms près\n", period, wrong, worst);
+        assert(worst < (wrong > .1 ? .5 : .1));
     }
     // Times that tell different stories: never ready. A long silence: to be learned again.
     {

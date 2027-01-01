@@ -102,7 +102,7 @@ std::string NetworkStatus::Detail()
                 const auto band = card.wlanChannel ? card.wlanChannel.channelBand : kCWChannelBandUnknown;
                 const long strength = card.rssiValue;
                 std::string detail;
-                if (band == kCWChannelBand2GHz) detail = " 2,4 GHz";
+                if (band == kCWChannelBand2GHz) detail = " 2.4 GHz";
                 else if (band == kCWChannelBand5GHz) detail = " 5 GHz";
                 else if (band == kCWChannelBand6GHz) detail = " 6 GHz";
                 if (strength < 0) detail += (detail.empty() ? " −" : ", −") + std::to_string(-strength) + " dBm";
