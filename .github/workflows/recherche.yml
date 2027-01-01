@@ -1,23 +1,34 @@
 name: Recherche
 on: push
 jobs:
-  box:
+  xbox:
     runs-on: macos-26
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
-      - name: Box
+      - name: Manettes Xbox en USB
         run: |
-          sw_vers
-          clang++ -std=c++23 -O2 -I . router_timer.cpp essai_box.cpp -o box
-          echo "== le réseau de cette machine"
-          netstat -rn -f inet | head -8
-          ping -c 3 -t 4 -m 1 1.1.1.1 || true
-          GW=$(route -n get default | awk '/gateway/{print $2}')
-          ping -c 3 -t 4 "$GW" || true
-          ./box 1.1.1.1
-          echo "== une route qui revient à la machine elle-même, qui fait la box"
-          sudo sysctl -w net.inet.ip.forwarding=1
-          sudo route -n add -net 10.99.0.0/16 127.0.0.1
-          ping -c 3 -t 4 -m 1 10.99.0.5 || true
-          ./box 10.99.0.5
+          python3 xbox.py || true
+          echo "== fichiers"
+          ls -R /System/Library/PrivateFrameworks/GameController*.framework /System/Library/Frameworks/GameController.framework 2>/dev/null | grep -i -E "xbox|gip|usb|dext|plugin" | head -40
+          ls /System/Library/DriverExtensions /System/Library/Extensions 2>/dev/null | grep -i -E "game|xbox|hid" | head -40
+      - name: Mode Jeu
+        run: |
+          xcrun -f gamepolicyctl && xcrun gamepolicyctl game-mode status || true
+          for f in /usr/libexec/gamepolicyd /System/Library/CoreServices/GamePolicyAgent.app/Contents/MacOS/GamePolicyAgent /usr/sbin/bluetoothd; do
+            [ -e "$f" ] && { echo "-- $f"; strings -a "$f" | grep -i -E "com\.apple\.[a-z.]*(game|console)|console_mode|game.?mode|LowLatencyGame|LLGC" | sort -u | head -60; }
+          done
+          curl -sSfL -o m.zip https://github.com/wigadaone-apps/Manette-direct/releases/download/v2.0.3/Manette-Directe-2.0.3-macOS.zip
+          ditto -x -k m.zip .
+          notifyutil -g com.apple.system.console_mode_changed || true
+          (log stream --style compact --predicate 'process == "gamepolicyd" OR process == "GamePolicyAgent" OR process == "GameOverlayUI"' > mode.txt) & l=$!
+          sleep 2
+          MANETTE_DATA_DIR="$PWD/d" "Manette Directe.app/Contents/MacOS/Manette Directe" -AppleLocale fr_FR & p=$!
+          sleep 8
+          osascript -e 'tell application "System Events" to keystroke "f" using {control down, command down}' || true
+          sleep 8
+          xcrun gamepolicyctl game-mode status || true
+          notifyutil -g com.apple.system.console_mode_changed || true
+          screencapture -x ecran.png && sips -s format jpeg -s formatOptions 70 -Z 1200 ecran.png --out ecran.jpg > /dev/null && { echo "IMAGE mode"; base64 -i ecran.jpg | fold -w 3000; echo "FIN mode"; }
+          kill $p $l || true
+          grep -v "^Filtering" mode.txt | cut -c1-320 | head -80
