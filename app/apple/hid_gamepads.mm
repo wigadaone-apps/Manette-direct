@@ -66,12 +66,49 @@ struct HidGamepads::Reader
         return name.UTF8String ?: "Manette";
     }
 
+    // What macOS reads well stays its own, unless asked otherwise.
+    bool Left(IOHIDDeviceRef device) const { return !every.load() && [GCController supportsHIDDevice:device]; }
+
+    void After(CFTimeInterval seconds, void (^work)(void))
+    {
+        CFRunLoopTimerRef timer = CFRunLoopTimerCreateWithHandler(kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + seconds,
+                                                                  0, 0, 0, ^(CFRunLoopTimerRef) { work(); });
+        CFRunLoopAddTimer(loop, timer, kCFRunLoopDefaultMode);
+        CFRelease(timer);
+    }
+
+    // A controller arrives. macOS may need a moment to recognise it: one it
+    // takes up must not play twice, read here and there.
+    void Arrive(IOHIDDeviceRef device)
+    {
+        if (Left(device)) return;
+        if (every.load()) { Attach(device); return; }
+        const id kept = (__bridge id)device;
+        After(0.15, ^{
+            NSSet* connected = CFBridgingRelease(IOHIDManagerCopyDevices(manager));
+            if ([connected containsObject:kept]) Attach((__bridge IOHIDDeviceRef)kept);
+        });
+        After(1, ^{ Review(); });
+        After(4, ^{ Review(); });
+    }
+
+    // Those macOS recognised after all go back to it.
+    void Review()
+    {
+        std::vector<IOHIDDeviceRef> read;
+        {
+            std::lock_guard lock(mutex);
+            for (const auto& entry : devices) read.push_back(entry->device);
+        }
+        for (const auto device : read)
+            if (Left(device)) Detach(device);
+    }
+
     void Attach(IOHIDDeviceRef device)
     {
         @autoreleasepool
         {
-            // What macOS reads well stays its own, unless asked otherwise.
-            if (!every.load() && [GCController supportsHIDDevice:device]) return;
+            if (Left(device)) return;
             {
                 std::lock_guard lock(mutex);
                 for (const auto& known : devices)
@@ -210,12 +247,18 @@ struct HidGamepads::Reader
             IOHIDManagerSetDeviceMatchingMultiple(manager, (__bridge CFArrayRef)kinds);
         }
         IOHIDManagerRegisterDeviceMatchingCallback(manager, [](void* context, IOReturn, void*, IOHIDDeviceRef device) {
-            static_cast<Reader*>(context)->Attach(device);
+            static_cast<Reader*>(context)->Arrive(device);
         }, this);
         IOHIDManagerRegisterDeviceRemovalCallback(manager, [](void* context, IOReturn, void*, IOHIDDeviceRef device) {
             static_cast<Reader*>(context)->Detach(device);
         }, this);
         IOHIDManagerScheduleWithRunLoop(manager, loop, kCFRunLoopDefaultMode);
+        // macOS says it has a new controller: perhaps one of those read here.
+        [NSNotificationCenter.defaultCenter addObserverForName:GCControllerDidConnectNotification object:nil queue:nil
+                                                    usingBlock:^(NSNotification*) {
+            CFRunLoopPerformBlock(loop, kCFRunLoopDefaultMode, ^{ Review(); });
+            CFRunLoopWakeUp(loop);
+        }];
         ready();
         // The manager keeps the loop alive, asleep until something happens.
         for (;;) CFRunLoopRunInMode(kCFRunLoopDefaultMode, 1e9, false);

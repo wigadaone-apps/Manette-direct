@@ -30,3 +30,10 @@ manette_test(peer_packet_headers manette_peer)
 manette_test(presentation_pacer)
 manette_test(hid_gamepad)
 manette_test(controller_latency manette_stream manette_peer)
+
+# A whole game on a Mac: needs a session with a screen, so it runs apart.
+if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+    add_executable(partie apple/partie_test.mm)
+    target_compile_options(partie PRIVATE -fobjc-arc -UNDEBUG)
+    target_link_libraries(partie PRIVATE manette_apple manette_peer)
+endif()

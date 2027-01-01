@@ -30,7 +30,7 @@ jobs:
           test -n "$version"
           echo "VERSION=$version" >> "$GITHUB_ENV"
           echo "Version $version"
-          sw_vers; uname -m; xcodebuild -version
+          sw_vers; uname -m; xcodebuild -version; csrutil status
 
       - name: Compiler
         run: |
@@ -45,9 +45,48 @@ jobs:
       - name: Essais du noyau
         run: ctest --test-dir build --output-on-failure
 
+      - name: Une partie entière
+        run: |
+          set -euo pipefail
+          partie=$(find build -type f -name partie -perm -u+x | head -1)
+          codesign --force --sign - --entitlements tests/apple/manette_virtuelle.plist "$partie"
+          if ! "$partie" apercus; then
+            # Une machine qui refuse la manette virtuelle joue quand même la partie.
+            codesign --force --sign - "$partie"
+            "$partie" apercus no-pad
+          fi
+
+      - name: Images de l'appli
+        if: always()
+        run: |
+          set -euo pipefail
+          mkdir -p apercus
+          appli="build/Manette Directe.app/Contents/MacOS/Manette Directe"
+          voir() { # nom, secondes, variables…
+            local nom=$1 duree=$2; shift 2
+            env MANETTE_DATA_DIR="$PWD/apercus/donnees-$nom" MANETTE_APERCU="$PWD/apercus/$nom.png" "$@" "$appli" & local p=$!
+            sleep "$duree"
+            kill -0 $p || { echo "L'appli s'est arrêtée : $nom"; return 1; }
+            kill $p; wait $p || true
+            test -s "apercus/$nom.png"
+          }
+          voir connexion 6
+          voir bibliotheque 9 MANETTE_APERCU_DEMO=1
+          voir reglages 8 MANETTE_APERCU_DEMO=1 MANETTE_APERCU_TOUCHES=menu
+          voir fiche 10 MANETTE_APERCU_DEMO=1 MANETTE_APERCU_TOUCHES=down,wait,enter
+
       - name: Empaqueter
         run: |
           set -euo pipefail
           mkdir -p livraison
           ditto -c -k --norsrc --keepParent "build/Manette Directe.app" "livraison/Manette-Directe-$VERSION-macOS.zip"
           (cd livraison && shasum -a 256 *.zip > SHA256SUMS.txt && cat SHA256SUMS.txt && ls -la)
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: appli-mac
+          path: |
+            livraison
+            apercus
+          retention-days: 7

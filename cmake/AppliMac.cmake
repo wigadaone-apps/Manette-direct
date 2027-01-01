@@ -12,7 +12,7 @@ add_library(manette_apple STATIC
     app/apple/macos_window.mm
     app/apple/macos_keyboard_mouse.mm
     app/apple/macos_player.mm)
-target_compile_options(manette_apple PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
+target_compile_options(manette_apple PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc> -Wall -Wextra -Wno-unused-parameter)
 target_include_directories(manette_apple PUBLIC app/apple app)
 target_link_libraries(manette_apple PUBLIC manette_stream opus)
 # Carbon donne les touches W, A, S et D de la disposition du clavier.
@@ -35,7 +35,7 @@ set_target_properties(manette_appli PROPERTIES
     MACOSX_BUNDLE_GUI_IDENTIFIER app.manettedirecte.mac
     MACOSX_BUNDLE_ICON_FILE ManetteDirecte.icns
     MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}")
-target_compile_options(manette_appli PRIVATE -fobjc-arc)
+target_compile_options(manette_appli PRIVATE -fobjc-arc -Wall -Wextra -Wno-unused-parameter)
 target_link_libraries(manette_appli PRIVATE manette_apple CURL::libcurl)
 # Les licences voyagent avec l'appli.
 add_custom_command(TARGET manette_appli POST_BUILD
