@@ -61,6 +61,10 @@ class LunaStreamSession
         // microseconds: average and longest; -1 before the first one.
         int input_delay_us;
         int input_delay_max_us;
+        // The usual round trip to the server: the median of the last ones.
+        int transport_rtt_usual_ms;
+        // How late one picture in twenty arrives (stream/arrival_meter.hpp).
+        int arrival_jolts_ms;
     };
 
     LunaStreamSession(const luna::LunaClient& client, luna::Game game, Callbacks callbacks);
@@ -128,8 +132,10 @@ class LunaStreamSession
     // The keyboard's hint names the buttons as this controller shows them.
     void SetControllerFamily(input::ControllerFamily family) { family_.store(static_cast<int>(family)); }
     Counters Stats() const;
-    // The region of the server that runs the game ("eu-west-3"); empty until known.
+    // The region of the server that runs the game ("eu-west-3"), and its address;
+    // empty until known.
     std::string Region() const;
+    std::string ServerAddress() const;
     bool Finished() const { return finished_.load(); }
     std::string Error() const;
 
@@ -169,7 +175,7 @@ class LunaStreamSession
     std::atomic<bool> finished_ {false};
     mutable std::mutex mutex_;
     std::string error_;
-    std::string region_;
+    std::string region_, server_address_;
     std::string pending_job_id_;
     std::string session_id_;
     input::GamepadState gamepad_;
@@ -260,7 +266,7 @@ class LunaStreamSession
     std::atomic<std::uint64_t> gamepad_reports_ {0};
     std::atomic<std::uint64_t> gamepad_changes_ {0};
     std::atomic<int> transport_rtt_ms_ {-1};
-    std::atomic<int> transport_rtt_p95_ms_ {-1};
+    std::atomic<int> transport_rtt_p95_ms_ {-1}, transport_rtt_usual_ms_ {-1}, arrival_jolts_ms_ {-1};
 };
 
 } // namespace lunanx

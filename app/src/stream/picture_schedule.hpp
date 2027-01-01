@@ -32,6 +32,10 @@ namespace lunanx
 // the time to take them. To tell the two apart, one picture in two is handed over
 // a quarter of a millisecond later: either the screen follows, or it does not.
 //
+// Some systems no longer say when a picture shows once display sync is off. The
+// refreshes are known all the same, and so is the time a picture usually takes:
+// the pictures go on with that.
+//
 // Plain logic: the caller draws, hands over at the time given, then tells when
 // each picture showed.
 class PictureSchedule
@@ -55,8 +59,11 @@ class PictureSchedule
         behind_.reset();
         sent_.clear();
         flight_ = kFirstFlight;
-        stray_ = 0;
+        stray_ = scattered_ = 0;
         showed_ = 0;
+        silent_ = 0;
+        raised_.reset();
+        rest_ = 0;
         Become(Way::Direct);
     }
 
@@ -90,7 +97,7 @@ class PictureSchedule
         last_ = refresh;
         last_at_ = refresh - flight_;
         ++number_;
-        const auto at = last_at_ + (Composed() ? Duration::zero() : number_ % 2 ? kDither : -kDither);
+        const auto at = last_at_ + (way_ != Way::Direct ? Duration::zero() : number_ % 2 ? kDither : -kDither);
         sent_.push_back({number_, refresh, at});
         if (sent_.size() > 12) sent_.pop_front();
         return {number_, at};
@@ -118,13 +125,17 @@ class PictureSchedule
         if (sent == sent_.end()) return;
         const auto planned = *sent;
         sent_.erase(sent_.begin(), sent + 1);
+        silent_ = 0;
         // Drawn too late for its moment: it says nothing of the screen.
         if (handed - planned.at > 1ms || at < handed) return;
         ++showed_;
+        // It speaks again.
+        if (way_ == Way::Blind) Become(Way::Direct);
         const auto period = clock.Period();
         const Duration took = at - handed, apart = at - clock.Nearest(at);
         const bool late = at - planned.refresh > period / 2, out = apart > kHidden || apart < -kHidden;
         stray_ += ((out ? 1. : 0.) - stray_) / 60;
+        scattered_ += ((apart > period / 5 || apart < -period / 5 ? 1. : 0.) - scattered_) / 60;
         samples_.push_back({took, apart});
         if (samples_.size() > kSamples) samples_.pop_front();
         lates_ = late ? lates_ + 1 : 0;
@@ -154,43 +165,44 @@ class PictureSchedule
             Become(Way::Direct);
             flight_ = std::clamp<Duration>(measured, 100us, period);
         }
-        else if (late) flight_ = std::min<Duration>(flight_ + kStep, period * 5 / 2);
-        // In time: perhaps a little less will do.
-        else flight_ = std::max<Duration>(flight_ - 1us, kFirstFlight);
+        else Judge(late, period);
     }
 
-    // That one was handed over and never showed: the next one came before the
-    // system took it.
+    // That one was handed over, and the screen said nothing of it: the next one
+    // came before the system took it, or the system says nothing at all.
     void Lost(const ScreenClock& clock, std::uint64_t number)
     {
         const auto sent = std::find_if(sent_.begin(), sent_.end(), [&](const auto& one) { return one.number == number; });
         if (sent == sent_.end()) return;
         sent_.erase(sent_.begin(), sent + 1);
-        ++showed_;
-        if (way_ == Way::Composed) flight_ = std::min<Duration>(flight_ + kStep, clock.Period() * 5 / 2);
-        else if (++lates_ >= 3)
+        if (way_ == Way::Blind) return;
+        if (++silent_ >= kSilence)
         {
-            Become(Way::Composed);
-            flight_ = kFirstFlight + kStep;
+            Become(Way::Blind);
+            flight_ = kUsualFlight;
+            stray_ = scattered_ = 0;
         }
+        else if (way_ == Way::Composed) Judge(true, clock.Period());
     }
 
     // The system puts the pictures on refreshes itself.
     bool Composed() const { return way_ == Way::Composed; }
-    // Too many pictures land where the cut shows, or the system keeps them for
-    // longer than with display sync on: this screen does not suit.
-    bool Unfit(const ScreenClock& clock) const
-    {
-        return showed_ > 180 && (stray_ > .3 || (Composed() && flight_ > clock.Period() * 2));
-    }
+    // The system says nothing of the pictures.
+    bool Blind() const { return way_ == Way::Blind; }
+    // The pictures land anywhere in a refresh: this screen does not suit.
+    bool Unfit() const { return showed_ > 180 && scattered_ > .4; }
     double Stray() const { return stray_; }
     Duration Flight() const { return flight_; }
     Duration Drawing() const { return drawing_; }
 
   private:
-    enum class Way { Direct, Composed };
+    enum class Way { Direct, Composed, Blind };
     static constexpr Duration kPatience = std::chrono::milliseconds(100), kSpare = std::chrono::milliseconds(1);
     static constexpr Duration kFirstFlight = std::chrono::microseconds(1500), kStep = std::chrono::microseconds(500);
+    // What a picture usually takes on a Mac that sends it straight to the screen.
+    static constexpr Duration kUsualFlight = std::chrono::microseconds(1800);
+    // Pictures in a row without a word.
+    static constexpr int kSilence = 30;
     static constexpr Duration kDither = std::chrono::microseconds(120);
     // How far from the start of a refresh a picture can land without a cut to
     // see: the screen is then between two refreshes, or in the black bars a 16:9
@@ -213,6 +225,46 @@ class PictureSchedule
         way_ = way;
         samples_.clear();
         lates_ = outs_ = 0;
+        judged_ = missed_ = 0;
+        raised_.reset();
+    }
+
+    // Composed: a picture that missed its refresh was handed over too late,
+    // perhaps. A little earlier then, for as long as it helps: a system that loses
+    // pictures for its own reasons would otherwise get them earlier and earlier.
+    void Judge(bool missed, Duration period)
+    {
+        ++judged_;
+        missed_ += missed;
+        if (judged_ < 12 && missed_ < 3) return;
+        const double share = static_cast<double>(missed_) / judged_;
+        judged_ = missed_ = 0;
+        if (raised_ && share > *raised_ / 2 && raises_ >= 8)
+        {
+            flight_ = before_;
+            raised_.reset();
+            rest_ = 60;
+            return;
+        }
+        if (share < .2)
+        {
+            raised_.reset();
+            // In time: perhaps a little less will do.
+            flight_ = std::max<Duration>(flight_ - std::chrono::microseconds(12), kFirstFlight);
+            if (rest_ > 0) --rest_;
+        }
+        else if (rest_ == 0)
+        {
+            if (!raised_)
+            {
+                before_ = flight_;
+                raised_ = share;
+                raises_ = 0;
+            }
+            ++raises_;
+            flight_ = std::min<Duration>(flight_ + kStep * (raises_ > 3 ? 4 : 1), period * 3 / 2);
+        }
+        else --rest_;
     }
 
     static Duration Middle(std::vector<Duration> values)
@@ -257,8 +309,16 @@ class PictureSchedule
     // soonest, and how long the last ones took to draw.
     Duration flight_ = kFirstFlight, drawing_ = std::chrono::milliseconds(3);
     std::deque<Duration> draws_;
-    // The share of pictures that landed out of the hidden zone, lately.
-    double stray_ = 0;
+    // The share of pictures that landed out of the hidden zone, and of those that
+    // landed anywhere, lately.
+    double stray_ = 0, scattered_ = 0;
     std::uint64_t showed_ = 0;
+    int silent_ = 0;
+    // Composed: pictures looked at since the last change, those that missed; the
+    // share of misses that started the rise of the flight, from where, and how many
+    // steps ago; how long to leave it alone.
+    int judged_ = 0, missed_ = 0, raises_ = 0, rest_ = 0;
+    std::optional<double> raised_;
+    Duration before_ = kFirstFlight;
 };
 } // namespace lunanx

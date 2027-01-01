@@ -14,6 +14,7 @@
 #include "metal_video_renderer.hpp"
 #include "picture_presenter.hpp"
 #include "measures_note.hpp"
+#include "router_timer.hpp"
 #include "game_keyboard_view.hpp"
 #include "core/i18n.hpp"
 #include "core/playback_preferences.hpp"
@@ -496,6 +497,8 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game, LunaW
         const auto overlay = std::make_shared<lunanx::PerformanceOverlay>(preferences.diagnostics);
         NetworkStatus network;
         auto* const current_network = &network;
+        RouterTimer router;
+        auto* const box = &router;
         // Declared after the session: it stops delivering before the session goes.
         GamepadFeed gamepads([active_session, overlay, leave, launching, window, cancelAction,
                               previous = std::uint32_t {0}](std::size_t slot, std::optional<lunanx::input::GamepadState> state) mutable {
@@ -675,25 +678,38 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game, LunaW
                     if (composition == 0) ++direct;
                 }
                 const bool visible = overlay->Visible() && started;
+                if (each_second) box->Measure(visible && current_network->OnWifi(), active_session->ServerAddress());
                 if (visible && (!measuring || each_second))
                 {
                     const auto milliseconds = [](int microseconds) { return Decimal(microseconds < 0 ? -1 : microseconds / 1000.0); };
-                    const auto region = active_session->Region();
+                    const auto whole = [](int value) { return value < 0 ? std::string("–") : std::to_string(value); };
                     std::vector<std::string> lines;
                     lines.push_back(WithComma(overlay->Format(current_network->Detail(), SystemBatteryPercent(), pictures.height)));
-                    lines.push_back(lunanx::TrFormat("Manette {} ms · Réseau {} ms{} · Image {} ms",
-                        {milliseconds(stats.input_delay_us),
-                         stats.transport_rtt_ms < 0 ? std::string("–") : std::to_string(stats.transport_rtt_ms),
-                         region.empty() ? std::string() : " (" + lunanx::RegionPlace(region) + ")",
-                         milliseconds(pictures.delay_us)}));
+                    if (NSProcessInfo.processInfo.lowPowerModeEnabled) lines.back() += ", " + lunanx::Tr("économie d’énergie");
+                    // The way from the hand to the eye; the rest of it is the server's.
+                    auto way = lunanx::TrFormat("Manette {} ms", {milliseconds(stats.input_delay_us)}) + " · " +
+                               lunanx::TrFormat("Réseau {} ms", {whole(stats.transport_rtt_usual_ms)});
+                    if (const auto region = active_session->Region(); !region.empty()) way += " (" + lunanx::RegionPlace(region) + ")";
+                    if (const double wifi = box->Usual(); wifi >= 0 && current_network->OnWifi())
+                        way += ", " + lunanx::TrFormat("dont Wi-Fi {} ms", {std::to_string(std::lround(wifi))});
+                    way += " · " + lunanx::TrFormat("À-coups {} ms", {whole(stats.arrival_jolts_ms)}) + " · " +
+                           lunanx::TrFormat("Image {} ms", {milliseconds(pictures.delay_us)});
+                    lines.push_back(std::move(way));
                     // What the picture's time is made of, and its way to the screen.
                     auto detail = lunanx::TrFormat("Décodage {} ms · Dessin {} ms · Écran {} ms",
                         {milliseconds(pictures.decode_us), milliseconds(pictures.draw_us),
                          milliseconds(pictures.delay_us < 0 ? -1 :
                                       std::max(0, pictures.delay_us - pictures.decode_us - std::max(0, pictures.draw_us)))});
+                    using Hindrance = PicturePresenter::Stats::Hindrance;
                     detail += " · " + lunanx::Tr(pictures.timed ? "Rapide" :
-                        preferences.picture_display == lunanx::PictureDisplay::Immediate ? "Immédiat" : "Synchronisé");
+                        preferences.picture_display == lunanx::PictureDisplay::Immediate ? "Immédiat" :
+                        pictures.hindrance == Hindrance::Learning ? "Rapide dans un instant" : "Synchronisé");
+                    if (!pictures.timed && pictures.hindrance > Hindrance::Learning)
+                        detail += ", " + lunanx::Tr(pictures.hindrance == Hindrance::Scattered ? "écran irrégulier" : "écran en attente");
                     if (composition >= 0) detail += ", " + lunanx::Tr(composition == 0 ? "direct" : "composé");
+                    if (pictures.timed && pictures.blind) detail += ", " + lunanx::Tr("estimé");
+                    if (pictures.timed && pictures.stray >= .05)
+                        detail += ", " + lunanx::TrFormat("coupe {} %", {std::to_string(std::lround(pictures.stray * 100))});
                     if (received >= 0 && std::abs(received - overlay->Fps()) >= 2)
                         detail += " · " + lunanx::TrFormat("{} images reçues", {std::to_string(std::lround(received))});
                     lines.push_back(std::move(detail));
@@ -886,12 +902,14 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game, LunaW
 
         const auto pictures = presenter.GetStats();
         const auto stats = session.Stats();
-        char display[280];
+        char display[400];
         std::snprintf(display, sizeof display,
-            " decode_us=%d draw_us=%d timed=%d composed=%d flight_us=%d stray=%.3f late_us=%d latest_us=%d kept=%llu"
-            " seconds=%d direct=%d composition=%d",
-            pictures.decode_us, pictures.draw_us, pictures.timed, pictures.composed, pictures.flight_us, pictures.stray,
-            pictures.late_us, pictures.latest_us, static_cast<unsigned long long>(pictures.kept), seconds, direct, composition);
+            " decode_us=%d draw_us=%d timed=%d why=%d composed=%d blind=%d flight_us=%d stray=%.3f late_us=%d latest_us=%d kept=%llu"
+            " seconds=%d direct=%d composition=%d usual_rtt_ms=%d router_ms=%.1f jolts_ms=%d",
+            pictures.decode_us, pictures.draw_us, pictures.timed, static_cast<int>(pictures.hindrance), pictures.composed,
+            pictures.blind, pictures.flight_us, pictures.stray, pictures.late_us, pictures.latest_us,
+            static_cast<unsigned long long>(pictures.kept), seconds, direct, composition, stats.transport_rtt_usual_ms,
+            router.Usual(), stats.arrival_jolts_ms);
         lunanx::LogRuntimeEvent("apple", "playback",
             "pictures=" + std::to_string(pictures.shown) +
             " skipped=" + std::to_string(pictures.decoded - std::min(pictures.decoded, pictures.shown)) +

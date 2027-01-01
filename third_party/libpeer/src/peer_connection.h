@@ -293,6 +293,8 @@ typedef enum PeerRttSource {
 
 typedef struct PeerNetworkRttStats {
   int current_ms;
+  // Manette Directe, 2027-01-01: the median of the last STUN samples.
+  int usual_ms;
   int stun_current_ms;
   int sctp_current_ms;
   int min_ms;

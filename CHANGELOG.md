@@ -1,5 +1,10 @@
 # Manette Directe
 
+## 2.0.3 (1er janvier 2027)
+
+- L'affichage « Rapide » fonctionne aussi sur les écrans qui ne disent pas quand ils montrent une image.
+- Les mesures séparent le Wi-Fi du reste du réseau et montrent les à-coups. Elles signalent aussi AirDrop et le mode économie d'énergie.
+
 ## 2.0.2 (1er janvier 2027)
 
 - L'image arrive plus vite à l'écran, sans se couper.

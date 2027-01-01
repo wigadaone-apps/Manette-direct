@@ -97,6 +97,19 @@ class ScreenClock
 
     // Both sources agree, and the beat is fresh.
     bool Ready(Clock::time_point now) const { return offset_ && Beating(now) && ticks_ >= 30; }
+    // The display link ticks.
+    bool Beating(Clock::time_point now) const { return beat_ && now - last_ < std::chrono::milliseconds(500); }
+
+    // The pictures have had their chance, and they say nothing, or not quite the
+    // same thing each time: what they say on the whole, or the beat alone, which
+    // is meant to be the refresh itself.
+    void Settle()
+    {
+        if (offset_ || ticks_ < 60) return;
+        std::vector<double> sorted(offsets_.begin(), offsets_.end());
+        std::ranges::sort(sorted);
+        offset_ = sorted.size() < 8 ? 0 : sorted[sorted.size() / 2];
+    }
 
     // The first refresh from `time` on, and the nearest one. Once ready.
     Clock::time_point Next(Clock::time_point time) const { return At(std::ceil(Count(time) - 1e-6)); }
@@ -115,7 +128,6 @@ class ScreenClock
     {
         return std::chrono::duration_cast<Duration>(std::chrono::nanoseconds(std::llround(nanoseconds)));
     }
-    bool Beating(Clock::time_point now) const { return beat_ && now - last_ < std::chrono::milliseconds(500); }
     double Count(Clock::time_point time) const { return (Of(time - *beat_) - *offset_) / period_; }
     Clock::time_point At(double count) const { return *beat_ + Back(count * period_ + *offset_); }
 

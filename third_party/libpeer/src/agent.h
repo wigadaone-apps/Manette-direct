@@ -114,6 +114,8 @@ typedef struct AgentCandidatePairStats {
 
 typedef struct AgentRttStats {
   int current_ms;
+  // Manette Directe, 2027-01-01: the median of the last samples.
+  int usual_ms;
   int smoothed_ms;
   int min_ms;
   int p95_ms;

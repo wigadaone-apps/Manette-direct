@@ -20,6 +20,7 @@
 #include "macos_player.hpp"
 #include "macos_window.hpp"
 #include "playback_support.hpp"
+#include "router_timer.hpp"
 
 #import <AppKit/AppKit.h>
 #import <GameController/GameController.h>
@@ -240,9 +241,6 @@ int main(int count, char** arguments)
         std::filesystem::create_directories(folder);
         const auto data = std::filesystem::absolute(folder) / "donnees";
         setenv("MANETTE_DATA_DIR", data.c_str(), 1);
-        // This Mac has no real screen: macOS never says when a picture showed. The
-        // answers of a screen are made up, the rest is real.
-        setenv("MANETTE_ESSAI_ECRAN", "1", 1);
         const auto picture = [&](const std::string& name) {
             const auto path = folder + "/" + name + ".png";
             std::system(("/usr/sbin/screencapture -x '" + path + "'").c_str());
@@ -278,11 +276,22 @@ int main(int count, char** arguments)
                             controller.productCategory.UTF8String, controller.extendedGamepad ? "complète" : "incomplète");
         }
 
+        {
+            // The first router answers a ping that may go no further.
+            lunaone::apple::RouterTimer router;
+            router.Measure(true, "1.1.1.1");
+            std::this_thread::sleep_for(3200ms);
+            std::printf("Aller-retour jusqu'à la box : %.2f ms\n", router.Usual());
+        }
         const auto film = Film(1920, 1080);
         // Twice: as the app reads controllers by itself, then from their reports.
         for (const bool direct : {false, true})
         {
             std::printf("\n== Partie %s\n", direct ? "2, lecture directe de la manette" : "1, lecture automatique");
+            // This Mac has no real screen: macOS never says when a picture showed.
+            // The answers of a screen are made up, the rest is real. The second one
+            // says nothing once the pictures go at their own time.
+            setenv("MANETTE_ESSAI_ECRAN", direct ? "muet" : "1", 1);
             auto preferences = lunanx::LoadPlaybackPreferences();
             preferences.direct_controller = direct;
             // The second one in the window.
@@ -389,6 +398,7 @@ int main(int count, char** arguments)
                         figure("latest_us") / 1000.);
             Check(figure("pictures") > 200, "les images s'affichent");
             Check(figure("timed") == 1, "elles vont à l'écran à leur heure");
+            Check(figure("blind") == games - 1, games == 1 ? "l'écran dit quand il les montre" : "l'écran ne dit rien, et elles continuent");
             Check(figure("late_us") >= 0 && figure("late_us") < 500, "et l'heure est tenue");
         }
         Check(games == 2, "les deux parties sont au journal");

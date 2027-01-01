@@ -22,6 +22,7 @@
 #define AGENT_RTT_PROBE_INTERVAL_MS 1000
 #define AGENT_RTT_PROBE_TIMEOUT_MS 1000
 #define AGENT_RTT_SAMPLE_MAX_MS 5000
+#define AGENT_RTT_USUAL_SAMPLES 15
 
 void agent_clear_candidates(Agent* agent) {
   agent->local_candidates_count = 0;
@@ -808,6 +809,7 @@ void agent_get_rtt_stats(Agent* agent, AgentRttStats* stats) {
 
   memset(stats, 0, sizeof(*stats));
   stats->current_ms = -1;
+  stats->usual_ms = -1;
   stats->smoothed_ms = -1;
   stats->min_ms = -1;
   stats->p95_ms = -1;
@@ -818,6 +820,25 @@ void agent_get_rtt_stats(Agent* agent, AgentRttStats* stats) {
 
   stats->current_ms =
       agent->rtt_current_ms > 0 ? (int)agent->rtt_current_ms : -1;
+  {
+    uint32_t last[AGENT_RTT_USUAL_SAMPLES];
+    uint16_t count = agent->rtt_sample_count < AGENT_RTT_USUAL_SAMPLES
+                         ? agent->rtt_sample_count
+                         : AGENT_RTT_USUAL_SAMPLES;
+    for (uint16_t i = 0; i < count; i++) {
+      const uint32_t value =
+          agent->rtt_samples[(agent->rtt_sample_cursor + AGENT_RTT_SAMPLE_WINDOW - 1 - i) %
+                             AGENT_RTT_SAMPLE_WINDOW];
+      uint16_t j = i;
+      while (j > 0 && last[j - 1] > value) {
+        last[j] = last[j - 1];
+        j--;
+      }
+      last[j] = value;
+    }
+    if (count > 0)
+      stats->usual_ms = (int)last[count / 2];
+  }
   stats->smoothed_ms = agent->smoothed_binding_rtt_ms > 0
                            ? (int)agent->smoothed_binding_rtt_ms
                            : -1;

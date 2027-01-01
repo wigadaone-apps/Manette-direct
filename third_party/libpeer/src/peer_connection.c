@@ -1399,6 +1399,7 @@ int peer_connection_get_rtt_stats(PeerConnection* pc,
   agent_get_rtt_stats(&pc->agent, &stun_stats);
   sctp_rtt_ms = sctp_get_rtt_ms(&pc->sctp);
   stats->stun_current_ms = stun_stats.current_ms;
+  stats->usual_ms = stun_stats.usual_ms;
   stats->sctp_current_ms = sctp_rtt_ms;
   stats->min_ms = stun_stats.min_ms;
   stats->p95_ms = stun_stats.p95_ms;

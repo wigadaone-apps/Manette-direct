@@ -15,6 +15,7 @@
 #include <cstdlib>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace lunaone::apple
@@ -37,20 +38,23 @@ Clock::time_point SteadyTime(CFTimeInterval at)
 double Milliseconds(Clock::duration time) { return std::chrono::duration<double, std::milli>(time).count(); }
 
 // How long macOS keeps its own timing at the start: it takes a picture straight
-// to the screen about a second after the game fills it.
-constexpr auto kLearning = 2s;
+// to the screen about a second after the game fills it. And how long the screen
+// has to agree with its own beat.
+constexpr auto kLearning = 2s, kSettling = 4s;
 
 // For the tests, on a Mac without a real screen, where macOS never says when a
-// picture showed: what a screen would have answered.
+// picture showed: what a screen would have answered. « muet »: one that says
+// nothing any more of the pictures handed over at their own time.
 struct StandInScreen
 {
-    const bool used = std::getenv("MANETTE_ESSAI_ECRAN") != nullptr;
+    const char* const kind = std::getenv("MANETTE_ESSAI_ECRAN");
+    const bool used = kind != nullptr, mute = used && std::string_view(kind) == "muet";
     Clock::time_point tick {};
 
     std::optional<Clock::time_point> Answer(const PictureJourney& journey, bool presented, Clock::duration period) const
     {
         if (!used || tick == Clock::time_point {}) return {};
-        if (!presented) return journey.handed + 1500us;
+        if (!presented) return mute ? std::nullopt : std::optional(journey.handed + 1500us);
         // A refresh 3 ms after the beat, and one more to wait, as on a real one.
         const auto first = tick + 3ms;
         const auto since = Clock::now() - first;
@@ -79,12 +83,11 @@ struct PicturePresenter::State : std::enable_shared_from_this<PicturePresenter::
     lunanx::PictureSchedule schedule;
     std::unique_ptr<TimedHandOver> hand;
     bool timed = false, unfit = false;
+    Stats::Hindrance hindrance = Stats::Hindrance::None;
     // Since when the screen, and the picture's size on it, are the same.
     Clock::time_point same_since {};
     CGSize size {};
     bool steady = true;
-    // Pictures in a row the screen said nothing about.
-    int silent = 0;
     StandInScreen stand_in;
 
     mutable std::mutex mutex;
@@ -125,10 +128,19 @@ struct PicturePresenter::State : std::enable_shared_from_this<PicturePresenter::
     void ChooseTiming(Clock::time_point now)
     {
         if (same_since == Clock::time_point {}) same_since = now;
+        if (now - same_since > kSettling) clock.Settle();
         const bool wanted = !unfit && clock.Ready(now) && now - same_since > kLearning;
+        using enum Stats::Hindrance;
+        if (const auto why = wanted ? None : unfit ? Scattered : now - same_since <= kLearning ? Learning :
+                             clock.Beating(now) ? NotReady : NoBeat; why != hindrance)
+        {
+            hindrance = why;
+            std::lock_guard lock(mutex);
+            stats.hindrance = why;
+            if (!wanted) stats.timed = stats.composed = stats.blind = false;
+        }
         if (wanted == timed) return;
         timed = wanted;
-        silent = 0;
         if (timed)
         {
             schedule.Reset();
@@ -150,10 +162,11 @@ struct PicturePresenter::State : std::enable_shared_from_this<PicturePresenter::
             pacer.Reset();
         }
         renderer->SetDisplaySync(!timed);
-        char text[160];
-        std::snprintf(text, sizeof text, "timed=%d refresh_ms=%.4f spread_ms=%.3f flight_ms=%.2f stray=%.2f composed=%d", timed,
-                      Milliseconds(clock.Period()), clock.Spread(), Milliseconds(schedule.Flight()), schedule.Stray(),
-                      schedule.Composed());
+        char text[200];
+        std::snprintf(text, sizeof text,
+                      "timed=%d why=%d refresh_ms=%.4f spread_ms=%.3f flight_ms=%.2f stray=%.2f composed=%d blind=%d", timed,
+                      static_cast<int>(hindrance), Milliseconds(clock.Period()), clock.Spread(),
+                      Milliseconds(schedule.Flight()), schedule.Stray(), schedule.Composed(), schedule.Blind());
         lunanx::LogRuntimeEvent("apple", "picture_timing", text);
     }
 
@@ -261,10 +274,13 @@ struct PicturePresenter::State : std::enable_shared_from_this<PicturePresenter::
         {
             // Another one went in its place: it never left.
             if (!timed || journey.handed == Clock::time_point {}) return;
-            silent = at ? 0 : silent + 1;
             if (at) schedule.Showed(clock, journey.number, journey.handed, *at);
-            else schedule.Lost(clock, journey.number);
-            if (schedule.Unfit(clock) || silent >= 60)
+            else
+            {
+                schedule.Lost(clock, journey.number);
+                if (schedule.Blind()) Measure(journey, journey.handed + schedule.Flight());
+            }
+            if (schedule.Unfit())
             {
                 unfit = true;
                 ChooseTiming(Clock::now());
@@ -292,6 +308,7 @@ struct PicturePresenter::State : std::enable_shared_from_this<PicturePresenter::
         stats.decode_us = static_cast<int>(decode_ms * 1000);
         stats.timed = timed;
         stats.composed = timed && schedule.Composed();
+        stats.blind = timed && schedule.Blind();
         stats.flight_us = timed ? static_cast<int>(Milliseconds(schedule.Flight()) * 1000) : -1;
         stats.stray = timed ? schedule.Stray() : 0;
     }

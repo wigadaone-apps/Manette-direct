@@ -86,9 +86,11 @@ class NetworkStatus
     NetworkStatus();
     ~NetworkStatus();
     std::string Label() const;
-    // The same, with the band and the strength of the Wi-Fi once known ("Wi-Fi
-    // 5 GHz, −52 dBm"): asked in the background, every few seconds at most.
+    // The same, with what is known of the Wi-Fi ("Wi-Fi 5 GHz canal 44, −52 dBm"),
+    // asked in the background, every few seconds at most; and AirDrop when it
+    // uses the same radio, which then leaves the game's channel again and again.
     std::string Detail();
+    bool OnWifi() const { return transport_->load() == 2; }
 
   private:
     nw_path_monitor_t monitor_;

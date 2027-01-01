@@ -40,9 +40,10 @@ class PicturePresenter
         std::chrono::milliseconds longest_gap {};
         // The pictures go at their own time.
         bool timed = false;
-        // Then: the system still puts them on refreshes itself; the time from the
+        // Then: the system still puts them on refreshes itself, or says nothing of
+        // them, and their time on the screen is worked out; the time from the
         // hand-over to the screen; the share that landed where a cut can show.
-        bool composed = false;
+        bool composed = false, blind = false;
         int flight_us = -1;
         double stray = 0;
         // How long after its moment a picture was handed over, on average and at
@@ -50,6 +51,8 @@ class PicturePresenter
         // next refresh.
         int late_us = -1, latest_us = -1;
         std::uint64_t kept = 0;
+        // Why they do not go at their own time, when they should.
+        enum class Hindrance { None, Learning, NoBeat, NotReady, Scattered } hindrance = Hindrance::None;
     };
 
     // `first` is called once, on the presenter's thread, with the first picture.

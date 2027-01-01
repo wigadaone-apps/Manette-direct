@@ -2,11 +2,13 @@
 
 #include "playback_support.hpp"
 #include "hid_gamepads.hpp"
+#include "core/i18n.hpp"
 #include "ui/image_url_policy.hpp"
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <mutex>
 
 #if TARGET_OS_IOS
@@ -16,6 +18,9 @@
 #import <CoreWLAN/CoreWLAN.h>
 #import <IOKit/ps/IOPowerSources.h>
 #import <IOKit/ps/IOPSKeys.h>
+#include <ifaddrs.h>
+#include <net/if.h>
+#include <net/if_dl.h>
 #endif
 
 namespace lunaone::apple
@@ -47,7 +52,30 @@ struct NetworkStatus::Wifi
     std::mutex mutex;
     std::string detail;
     std::chrono::steady_clock::time_point asked {};
+    // What the Apple devices around said to each other through this Mac's radio.
+    std::uint64_t whispers = 0;
 };
+
+#if !TARGET_OS_IOS
+namespace
+{
+// The packets AirDrop's own network interface has seen since the Mac started.
+std::uint64_t AirDropPackets()
+{
+    ifaddrs* all = nullptr;
+    if (getifaddrs(&all) != 0) return 0;
+    std::uint64_t packets = 0;
+    for (const auto* one = all; one; one = one->ifa_next)
+        if (one->ifa_addr && one->ifa_addr->sa_family == AF_LINK && one->ifa_data && std::strcmp(one->ifa_name, "awdl0") == 0)
+        {
+            const auto* const data = static_cast<const if_data*>(one->ifa_data);
+            packets = static_cast<std::uint64_t>(data->ifi_ipackets) + data->ifi_opackets;
+        }
+    freeifaddrs(all);
+    return packets;
+}
+} // namespace
+#endif
 
 NetworkStatus::NetworkStatus()
     : monitor_(nw_path_monitor_create()), transport_(std::make_shared<std::atomic_int>(0)), wifi_(std::make_shared<Wifi>())
@@ -100,13 +128,17 @@ std::string NetworkStatus::Detail()
             dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
                 CWInterface* const card = CWWiFiClient.sharedWiFiClient.interface;
                 const auto band = card.wlanChannel ? card.wlanChannel.channelBand : kCWChannelBandUnknown;
-                const long strength = card.rssiValue;
+                const long strength = card.rssiValue, channel = card.wlanChannel.channelNumber;
+                const auto whispers = AirDropPackets();
                 std::string detail;
                 if (band == kCWChannelBand2GHz) detail = " 2.4 GHz";
                 else if (band == kCWChannelBand5GHz) detail = " 5 GHz";
                 else if (band == kCWChannelBand6GHz) detail = " 6 GHz";
+                if (channel > 0) detail += " " + lunanx::TrFormat("canal {}", {std::to_string(channel)});
                 if (strength < 0) detail += (detail.empty() ? " −" : ", −") + std::to_string(-strength) + " dBm";
                 std::lock_guard answer(wifi->mutex);
+                if (wifi->whispers && whispers > wifi->whispers + 2) detail += ", " + lunanx::Tr("AirDrop actif");
+                wifi->whispers = whispers;
                 wifi->detail = detail;
             });
         }

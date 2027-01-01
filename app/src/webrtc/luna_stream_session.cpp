@@ -12,6 +12,7 @@
 #include "luna/recent_games.hpp"
 #include "stream/audio/AudioRtpUtils.hpp"
 #include "stream/audio/AudioReorderBuffer.hpp"
+#include "stream/arrival_meter.hpp"
 #include "stream/decoder_pressure.hpp"
 #include "stream/network_loop_policy.hpp"
 
@@ -249,6 +250,7 @@ struct LunaStreamSession::Connection
         self.last_media = Clock::now();
         self.last_video = self.last_media;
         self.picture_lag.Add(self.last_media, packet->timestamp);
+        self.arrivals.Add(self.last_media, packet->timestamp);
         PeerVideoRtpStats stats{};
         if (peer_connection_get_video_rtp_stats(self.peer, &stats) == 0 &&
             stats.access_units_dropped > self.last_rtp_damage)
@@ -375,6 +377,7 @@ struct LunaStreamSession::Connection
             return report;
         }
     } picture_lag;
+    ArrivalMeter arrivals;
 };
 
 LunaStreamSession::LunaStreamSession(const luna::LunaClient& client, luna::Game game, Callbacks callbacks)
@@ -897,7 +900,8 @@ LunaStreamSession::Counters LunaStreamSession::Stats() const
             video_rtp_packets_.load(), video_ssrc_mismatches_.load(), srtp_decrypt_failures_.load(),
             audio_packets_.load(), gamepad_reports_.load(),
             gamepad_changes_.load(), transport_rtt_ms_.load(), transport_rtt_p95_ms_.load(),
-            sent ? static_cast<int>(input_delay_total_us_.load() / sent) : -1, input_delay_max_us_.load()};
+            sent ? static_cast<int>(input_delay_total_us_.load() / sent) : -1, input_delay_max_us_.load(),
+            transport_rtt_usual_ms_.load(), arrival_jolts_ms_.load()};
 }
 
 std::string LunaStreamSession::Error() const
@@ -910,6 +914,12 @@ std::string LunaStreamSession::Region() const
 {
     std::lock_guard lock(mutex_);
     return region_;
+}
+
+std::string LunaStreamSession::ServerAddress() const
+{
+    std::lock_guard lock(mutex_);
+    return server_address_;
 }
 
 bool LunaStreamSession::Wait(std::chrono::milliseconds delay) const
@@ -1256,7 +1266,16 @@ void LunaStreamSession::Stream(Connection& connection)
         {
             last_state = state;
             if (state == PEER_CONNECTION_COMPLETED)
+            {
                 completed_at = now;
+                PeerIceCandidatePairInfo pair {};
+                for (int i = 0; i < peer_connection_get_ice_candidate_pair_count(peer); ++i)
+                    if (peer_connection_get_ice_candidate_pair_info(peer, i, &pair) == 0 && pair.selected)
+                    {
+                        std::lock_guard lock(mutex_);
+                        server_address_ = pair.remote_address;
+                    }
+            }
             Report("WebRTC " + std::string(peer_connection_state_to_string(state)));
         }
         if (state == PEER_CONNECTION_FAILED || state == PEER_CONNECTION_CLOSED ||
@@ -1284,7 +1303,9 @@ void LunaStreamSession::Stream(Connection& connection)
                 {
                     transport_rtt_ms_.store(stats.current_ms);
                     transport_rtt_p95_ms_.store(stats.p95_ms);
+                    transport_rtt_usual_ms_.store(stats.usual_ms);
                 }
+                arrival_jolts_ms_.store(static_cast<int>(std::lround(connection.arrivals.Jolts())));
             }
             if (now - last_quality >= 10s)
             {
@@ -1300,7 +1321,8 @@ void LunaStreamSession::Stream(Connection& connection)
                 const auto [lag_ms, lag_peak_ms] = connection.picture_lag.Take();
                 if (peer_connection_get_video_rtp_stats(peer, &stats) == 0)
                     LogRuntimeEvent("luna", "stream_quality", "received_kbps=" + std::to_string(received_kbps) +
-                        " received_fps=" + std::to_string(received_fps) + " picture_lag_ms=" +
+                        " received_fps=" + std::to_string(received_fps) + " jolts_ms=" +
+                        std::to_string(arrival_jolts_ms_.load()) + " picture_lag_ms=" +
                         std::to_string(lag_ms) + " picture_lag_peak_ms=" + std::to_string(lag_peak_ms) +
                         " received_kbps_limit=" +
                         std::to_string(stats.target_bitrate / 1000) + " video_loss_q8=" +

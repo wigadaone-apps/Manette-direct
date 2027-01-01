@@ -9,6 +9,7 @@ add_library(manette_apple STATIC
     app/apple/picture_presenter.mm
     app/apple/timed_hand_over.mm
     app/apple/measures_note.mm
+    app/apple/router_timer.cpp
     app/apple/game_keyboard_view.mm
     app/apple/audio_output.cpp
     app/apple/macos_window.mm

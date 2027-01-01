@@ -38,6 +38,9 @@ struct Screen
     double lead = 0, from = 0, to = 1e9;
     // A system that says the refresh, whenever the picture really showed.
     bool blind = false;
+    // One that says nothing any more, and one that forgets to say, that often.
+    bool mute = false;
+    double forgets = 0;
     // To draw a picture, how much it wavers, and how often it takes much longer.
     double draw = 1.1, draw_waver = .3, draw_slow = .01;
     double Refresh(double ms) const { return phase + std::ceil((ms - phase) / period - 1e-9) * period; }
@@ -49,7 +52,7 @@ struct Result
     // From decoded to shown, in ms; pictures whose cut would show, refreshes
     // with nothing new, pictures never shown, in %.
     double delay = 0, high = 0, cut = 0, repeats = 0, skipped = 0;
-    bool fit = true, composed = false;
+    bool fit = true, composed = false, mute = false;
 };
 
 std::vector<double> Network(unsigned seed, double late_share, double jitter_ms)
@@ -135,7 +138,7 @@ Result Play(const Screen& screen, const std::vector<double>& arrivals, unsigned 
             if (const auto chosen = waiting.Take(At(now), ready))
             {
                 const bool composed = screen.lead > 0 && now >= screen.from && now < screen.to;
-                double at = now + screen.flight + unit(random) * screen.flight_waver + (chance(random) < .01 ? 1.5 : 0);
+                double at = now + std::max(.1, screen.flight + unit(random) * screen.flight_waver) + (chance(random) < .01 ? 1.5 : 0);
                 if (composed)
                 {
                     at = screen.Refresh(now + screen.lead);
@@ -154,6 +157,7 @@ Result Play(const Screen& screen, const std::vector<double>& arrivals, unsigned 
         }
         case Notice:
             if (event.number == 0) clock.Confirm(At(event.value));
+            else if (screen.mute || chance(random) < screen.forgets) schedule.Lost(clock, event.number);
             else if (std::ranges::any_of(shown.rbegin(), shown.rbegin() + std::min<std::ptrdiff_t>(shown.size(), 8),
                                          [&](const Shown& one) { return one.number == event.number; }))
                 schedule.Showed(clock, event.number, At(event.handed), At(event.value));
@@ -175,8 +179,9 @@ Result Play(const Screen& screen, const std::vector<double>& arrivals, unsigned 
     result.cut = 100. * cuts / shown.size();
     result.repeats *= 100. / arrivals.size();
     result.skipped = 100. - 100. * shown.size() / arrivals.size();
-    result.fit = !schedule.Unfit(clock);
+    result.fit = !schedule.Unfit();
     result.composed = schedule.Composed();
+    result.mute = schedule.Blind();
     return result;
 }
 
@@ -194,6 +199,7 @@ Result Mean(const Screen& model, double late_share, double jitter)
             mean.repeats += one.repeats, mean.skipped += one.skipped;
             mean.fit = mean.fit && one.fit;
             mean.composed = mean.composed || one.composed;
+            mean.mute = mean.mute || one.mute;
         }
     mean.delay /= runs, mean.high /= runs, mean.cut /= runs, mean.repeats /= runs, mean.skipped /= runs;
     return mean;
@@ -203,7 +209,7 @@ void Print(const char* name, const Result& result)
 {
     std::printf("%-36s %5.1f ms en moyenne, %5.1f au pire de 95 %% ; coupées %4.1f %% ; répétées %4.1f %% ; sautées %4.1f %%%s%s\n",
                 name, result.delay, result.high, result.cut, result.repeats, result.skipped,
-                result.composed ? " ; composé" : "", result.fit ? "" : " ; ne convient pas");
+                result.composed ? " ; composé" : result.mute ? " ; muet" : "", result.fit ? "" : " ; ne convient pas");
     std::fflush(stdout);
 }
 } // namespace
@@ -305,11 +311,37 @@ int main()
     const auto guessed = Mean(blind, .02, 2);
     Print("Un système qui arrondit :", guessed);
     assert(guessed.delay < 18 && guessed.cut < 3 && guessed.fit);
-    // A screen that shows pictures at any moment: it is given up.
+    // One that says nothing any more: the pictures go on all the same.
+    for (const double flight : {1.2, 1.8, 2.4})
+    {
+        auto mute = whole;
+        mute.mute = true, mute.flight = flight;
+        const auto silent = Mean(mute, .02, 2);
+        Print(("Un système muet, " + std::to_string(flight).substr(0, 3) + " ms :").c_str(), silent);
+        assert(silent.delay < 18 && silent.cut < 12 && silent.fit && silent.mute);
+    }
+    // One that forgets to say one time in ten, straight to the screen and in a window.
+    auto forgetful = whole;
+    forgetful.forgets = .1;
+    const auto half = Mean(forgetful, .02, 2);
+    Print("Un système distrait :", half);
+    assert(half.delay < 17 && half.cut < 2.5 && half.fit && !half.composed && !half.mute);
+    forgetful.lead = 7;
+    const auto windowed = Mean(forgetful, .02, 2);
+    Print("Le même, en fenêtre :", windowed);
+    assert(windowed.delay < 26 && windowed.repeats < 8 && windowed.fit && windowed.composed);
+    // A screen that takes more or less time: a few pictures are cut near an edge,
+    // and the game stays as quick.
+    auto loose = whole;
+    loose.flight = 2, loose.flight_waver = 1;
+    const auto wavering = Mean(loose, .02, 2);
+    Print("Un écran peu régulier :", wavering);
+    assert(wavering.delay < 18 && wavering.cut > 10 && wavering.fit && !wavering.composed);
+    // One that shows pictures at any moment: it is given up.
     auto wild = whole;
-    wild.flight_waver = 3;
+    wild.flight = 8, wild.flight_waver = 8;
     const auto lost = Mean(wild, 0, 1.5);
-    Print("Un écran trop irrégulier :", lost);
+    Print("Un écran sans règle :", lost);
     assert(!lost.fit);
 
     // The waiting pictures: the newest one ready goes, one that is late waits.
