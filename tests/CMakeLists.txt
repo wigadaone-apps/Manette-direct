@@ -29,6 +29,7 @@ manette_test(artwork_memory)
 manette_test(decoder_pressure)
 manette_test(peer_packet_headers manette_peer)
 manette_test(presentation_pacer)
+manette_test(picture_schedule)
 manette_test(hid_gamepad)
 manette_test(controller_latency manette_stream manette_peer)
 

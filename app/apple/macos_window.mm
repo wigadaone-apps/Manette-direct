@@ -90,11 +90,13 @@ bool IsFullscreenShortcut(NSEvent* event)
     return (event.keyCode == 3 && modifiers == chord) || (event.keyCode == 103 && !(modifiers & ~NSEventModifierFlagFunction));
 }
 
-double RefreshRate(NSScreen* screen)
+ScreenRate RefreshRate(NSScreen* screen)
 {
     screen = screen ?: NSScreen.mainScreen;
     const NSInteger refresh = screen ? screen.maximumFramesPerSecond : 0;
-    return refresh > 0 ? static_cast<double>(refresh) : 60.0;
+    if (refresh <= 0) return {};
+    return {static_cast<double>(refresh),
+            refresh <= 60 || screen.maximumRefreshInterval - screen.minimumRefreshInterval < .0005};
 }
 
 void ReportDeviceDisplay(NSScreen* screen)

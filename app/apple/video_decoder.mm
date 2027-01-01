@@ -316,7 +316,7 @@ void VideoDecoder::Decoded(void* context, void* received, OSStatus status, VTDec
         std::lock_guard lock(decoder.mutex_);
         if (decoder.latest_.image)
             CFRelease(decoder.latest_.image);
-        decoder.latest_ = {image, Clock::time_point(Clock::duration(reinterpret_cast<std::intptr_t>(received)))};
+        decoder.latest_ = {image, Clock::time_point(Clock::duration(reinterpret_cast<std::intptr_t>(received))), Clock::now()};
     }
     decoder.decoded_.fetch_add(1);
     // Each one, even when the one before was not taken: the newest counts.

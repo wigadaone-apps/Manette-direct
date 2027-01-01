@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Made from LunaONE's Mac player; reworked for Manette Directe on 2027-01-01: one
 // window for the library and the game, macOS's own full screen, the pictures on
-// a thread of their own, the vibrations and the measures.
+// threads of their own, the vibrations and the measures.
 
 #include "macos_player.hpp"
 #include "macos_window.hpp"
@@ -13,6 +13,7 @@
 #include "video_decoder.hpp"
 #include "metal_video_renderer.hpp"
 #include "picture_presenter.hpp"
+#include "measures_note.hpp"
 #include "game_keyboard_view.hpp"
 #include "core/i18n.hpp"
 #include "core/playback_preferences.hpp"
@@ -23,6 +24,7 @@
 
 #import <AppKit/AppKit.h>
 #import <Carbon/Carbon.h>
+#import <QuartzCore/CADisplayLink.h>
 
 #include <algorithm>
 #include <atomic>
@@ -65,7 +67,22 @@
 }
 @end
 
-// Shows the Metal layer, under everything else, and says its size in pixels.
+// Tells each refresh of the screen.
+@interface GameScreenBeat : NSObject
+@property(nonatomic, copy) void (^refreshed)(CFTimeInterval at);
+- (void)beat:(CADisplayLink*)link;
+@end
+
+@implementation GameScreenBeat
+- (void)beat:(CADisplayLink*)link
+{
+    if (self.refreshed) self.refreshed(link.timestamp);
+}
+@end
+
+// The window's content while a game plays: the Metal layer itself, nothing
+// behind, and its size in pixels. It keeps the keyboard: a plain view would let
+// the window beep at each key.
 @interface GamePictureView : NSView
 - (instancetype)initWithFrame:(NSRect)frame picture:(CALayer*)picture;
 @property(nonatomic, copy) void (^sizeChanged)(CGSize pixels);
@@ -87,6 +104,9 @@
 - (BOOL)isOpaque { return YES; }
 - (BOOL)wantsUpdateLayer { return YES; }
 - (void)updateLayer {}
+- (BOOL)acceptsFirstResponder { return YES; }
+- (BOOL)acceptsFirstMouse:(NSEvent*)event { return YES; }
+- (void)keyDown:(NSEvent*)event {}
 - (void)setFrameSize:(NSSize)size
 {
     [super setFrameSize:size];
@@ -108,15 +128,6 @@
     _picture.contentsScale = self.window.backingScaleFactor;
     if (self.sizeChanged) self.sizeChanged([self convertSizeToBacking:self.bounds.size]);
 }
-@end
-
-// Keeps the keyboard: a plain view would let the window beep at each key.
-@interface GameContentView : NSView
-@end
-@implementation GameContentView
-- (BOOL)acceptsFirstResponder { return YES; }
-- (BOOL)acceptsFirstMouse:(NSEvent*)event { return YES; }
-- (void)keyDown:(NSEvent*)event {}
 @end
 
 namespace lunaone::apple
@@ -235,15 +246,55 @@ void NudgeLoop()
                                         context:nil subtype:0 data1:0 data2:0] atStart:NO];
 }
 
-// One decimal, with the comma or the point of the interface's language.
+// Decimals with the comma or the point of the interface's language.
+std::string WithComma(std::string text)
+{
+    if (lunanx::UiLanguage() != "en" && lunanx::UiLanguage() != "zh") std::ranges::replace(text, '.', ',');
+    return text;
+}
+
 std::string Decimal(double value)
 {
+    if (value < 0) return "–";
     char text[32];
     std::snprintf(text, sizeof text, "%.1f", value);
-    std::string result = text;
-    if (lunanx::UiLanguage() != "en" && lunanx::UiLanguage() != "zh") std::ranges::replace(result, '.', ',');
-    return result;
+    return WithComma(text);
 }
+
+// In full screen, the window's own background lies behind the picture, out of
+// sight; on some Macs it is enough for macOS to compose the screen itself
+// instead of sending the picture straight to it.
+class BareWindow
+{
+  public:
+    explicit BareWindow(NSWindow* window) : window_(window) {}
+    ~BareWindow() { Set(false); }
+    BareWindow(const BareWindow&) = delete;
+    BareWindow& operator=(const BareWindow&) = delete;
+
+    // Again and again: macOS may put its background back.
+    void Set(bool bare)
+    {
+        CALayer* const layer = window_.contentView.superview.layer;
+        if (bare && layer.backgroundColor)
+        {
+            background_ = (__bridge id)layer.backgroundColor;
+            layer_ = layer;
+            layer.backgroundColor = nil;
+        }
+        else if (!bare && layer_)
+        {
+            if (!layer_.backgroundColor) layer_.backgroundColor = (__bridge CGColorRef)background_;
+            layer_ = nil;
+            background_ = nil;
+        }
+    }
+
+  private:
+    NSWindow* const window_;
+    CALayer* layer_ = nil;
+    id background_ = nil;
+};
 } // namespace
 
 bool Playing() { return current_game != nullptr; }
@@ -276,31 +327,11 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game, LunaW
         const Finally over([] { current_game.reset(); });
 
         const auto filter = lunanx::PictureFilter(preferences.filter);
-        auto renderer = MetalVideoRenderer::Create({filter.denoise, filter.sharpen, preferences.deblocking},
-                                                   preferences.immediate_display);
+        auto renderer = MetalVideoRenderer::Create({filter.denoise, filter.sharpen, preferences.deblocking});
         if (!renderer) throw std::runtime_error(lunanx::Tr("Impossible de préparer l’affichage du jeu."));
 
         NSString* title = Text(game.title).length ? Text(game.title) : @"Jeu";
         const NSRect frame = window.contentView.bounds;
-        auto content = [[GameContentView alloc] initWithFrame:frame];
-        content.wantsLayer = YES;
-        content.layer.backgroundColor = NSColor.blackColor.CGColor;
-
-        // The measures, top right (LB + RB + View).
-        auto hud = [NSTextField labelWithString:@""];
-        hud.font = [NSFont monospacedDigitSystemFontOfSize:14 weight:NSFontWeightSemibold];
-        hud.textColor = NSColor.whiteColor;
-        hud.alignment = NSTextAlignmentRight;
-        hud.usesSingleLineMode = NO;
-        hud.maximumNumberOfLines = 0;
-        hud.translatesAutoresizingMaskIntoConstraints = NO;
-        auto hudCard = [NSView new];
-        hudCard.wantsLayer = YES;
-        hudCard.layer.backgroundColor = Shade(8, 12, 22, .72).CGColor;
-        hudCard.layer.cornerRadius = 10;
-        hudCard.translatesAutoresizingMaskIntoConstraints = NO;
-        hudCard.hidden = YES;
-        [hudCard addSubview:hud];
         // The on-screen keyboard over the game (View + Menu).
         auto keyboardView = [[LunaGameKeyboardView alloc] initWithFrame:frame];
         keyboardView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
@@ -401,26 +432,20 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game, LunaW
 
         // Pictures, sound, vibrations, then the session that feeds them: each one
         // ends after those it serves.
-        PicturePresenter presenter(std::move(renderer), preferences.immediate_display, [launching] {
+        PicturePresenter presenter(std::move(renderer), preferences.picture_display, [launching] {
             launching->store(false);
             NudgeLoop();
         });
         auto* const screen = &presenter;
-        presenter.SetRefreshRate(RefreshRate(window.screen));
+        const auto rate = RefreshRate(window.screen);
+        presenter.SetRefreshRate(rate.hertz, rate.steady);
         auto pictureView = [[GamePictureView alloc] initWithFrame:frame picture:presenter.Layer()];
-        pictureView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-        for (NSView* view in @[pictureView, keyboardView, hudCard, launch]) [content addSubview:view];
+        for (NSView* view in @[keyboardView, launch]) [pictureView addSubview:view];
         [NSLayoutConstraint activateConstraints:@[
-            [hudCard.topAnchor constraintEqualToAnchor:content.topAnchor constant:16],
-            [hudCard.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-16],
-            [hud.topAnchor constraintEqualToAnchor:hudCard.topAnchor constant:8],
-            [hud.bottomAnchor constraintEqualToAnchor:hudCard.bottomAnchor constant:-8],
-            [hud.leadingAnchor constraintEqualToAnchor:hudCard.leadingAnchor constant:12],
-            [hud.trailingAnchor constraintEqualToAnchor:hudCard.trailingAnchor constant:-12],
-            [launch.leadingAnchor constraintEqualToAnchor:content.leadingAnchor],
-            [launch.trailingAnchor constraintEqualToAnchor:content.trailingAnchor],
-            [launch.topAnchor constraintEqualToAnchor:content.topAnchor],
-            [launch.bottomAnchor constraintEqualToAnchor:content.bottomAnchor],
+            [launch.leadingAnchor constraintEqualToAnchor:pictureView.leadingAnchor],
+            [launch.trailingAnchor constraintEqualToAnchor:pictureView.trailingAnchor],
+            [launch.topAnchor constraintEqualToAnchor:pictureView.topAnchor],
+            [launch.bottomAnchor constraintEqualToAnchor:pictureView.bottomAnchor],
             [cover.widthAnchor constraintEqualToConstant:190],
             [cover.heightAnchor constraintEqualToConstant:250],
             [column.centerXAnchor constraintEqualToAnchor:launch.centerXAnchor],
@@ -512,15 +537,25 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game, LunaW
         __weak LunaWindow* weakWindow = window;
         delegate.screenChanged = ^{
             ReportDeviceDisplay(weakWindow.screen);
-            screen->SetRefreshRate(RefreshRate(weakWindow.screen));
+            const auto now = RefreshRate(weakWindow.screen);
+            screen->SetRefreshRate(now.hertz, now.steady);
         };
         pictureView.sizeChanged = ^(CGSize pixels) { screen->SetSize(pixels); };
         window.delegate = delegate;
         window.title = title;
-        window.contentView = content;
+        window.contentView = pictureView;
         window.acceptsMouseMovedEvents = YES;
-        [window makeFirstResponder:content];
+        [window makeFirstResponder:pictureView];
         [pictureView measure];
+        // The screen's own beat, for the pictures to go at their own time.
+        auto beat = [GameScreenBeat new];
+        beat.refreshed = ^(CFTimeInterval at) { screen->Refreshed(at); };
+        CADisplayLink* link = nil;
+        if (preferences.picture_display == lunanx::PictureDisplay::Timed)
+        {
+            link = [pictureView displayLinkWithTarget:beat selector:@selector(beat:)];
+            [link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+        }
         // Left by hand during a game, full screen stays off for the next ones.
         window.fullscreenChanged = ^(BOOL fullscreen) {
             auto saved = lunanx::LoadPlaybackPreferences();
@@ -531,8 +566,15 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game, LunaW
         if (preferences.fullscreen) window.fullscreen = YES;
 
         const auto pointer = std::make_shared<PointerState>();
+        const auto bare = std::make_shared<BareWindow>(window);
         __block std::uint64_t keyboardRevision = 0;
-        __block Clock::time_point nextHud {}, nextLook {};
+        __block Clock::time_point nextMeasure {}, nextLook {};
+        // The measures as last shown, and what was counted a second before.
+        __block BOOL measuring = NO;
+        __block std::uint64_t receivedBefore = 0;
+        __block double received = -1;
+        // Seconds of game, and those when the pictures went straight to the screen.
+        __block int seconds = 0, direct = 0, composition = -1;
         __block int pulse = 0;
         __block BOOL running = YES, started = NO;
         __block GCController* vibrating = nil;
@@ -573,6 +615,7 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game, LunaW
                 if (now >= nextLook)
                 {
                     nextLook = now + 250ms;
+                    bare->Set(started && (window.styleMask & NSWindowStyleMaskFullScreen));
                     feed->Follow();
                     if (GCController* first = feed->First(); first != vibrating)
                     {
@@ -611,26 +654,52 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game, LunaW
                 }
                 if (started)
                 {
-                    const NSPoint mouse = [content convertPoint:window.mouseLocationOutsideOfEventStream fromView:nil];
+                    const NSPoint mouse = [pictureView convertPoint:window.mouseLocationOutsideOfEventStream fromView:nil];
                     pointer->Show(feed->Connected() ? InvisibleCursor() : pointer->game ?: NSCursor.arrowCursor,
-                                  focused && NSPointInRect(mouse, content.bounds));
+                                  focused && NSPointInRect(mouse, pictureView.bounds));
                 }
                 const auto pictures = screen->GetStats();
                 const auto stats = active_session->Stats();
                 overlay->Sample({stats.received_bytes, pictures.shown});
-                const bool visible = overlay->Visible() && started;
-                if (visible && (hudCard.hidden || now >= nextHud))
+                const bool each_second = now >= nextMeasure;
+                if (each_second && started)
                 {
-                    nextHud = now + 1s;
-                    auto text = overlay->Format(current_network->Label(), SystemBatteryPercent(), pictures.height);
-                    const auto figure = [](double value) { return value < 0 ? std::string("–") : Decimal(value); };
-                    text += "\n" + lunanx::TrFormat("Manette {} ms · Réseau {} ms · Image {} ms",
-                        {figure(stats.input_delay_us < 0 ? -1 : stats.input_delay_us / 1000.0),
-                         stats.transport_rtt_ms < 0 ? std::string("–") : std::to_string(stats.transport_rtt_ms),
-                         figure(pictures.delay_us < 0 ? -1 : pictures.delay_us / 1000.0)});
-                    hud.stringValue = Text(text);
+                    const double since = nextMeasure == Clock::time_point {} ? 0 :
+                        std::chrono::duration<double>(now - nextMeasure + 1s).count();
+                    nextMeasure = now + 1s;
+                    received = since > 0 ? static_cast<double>(stats.video_units - receivedBefore) / since : -1;
+                    receivedBefore = stats.video_units;
+                    composition = screen->Composition().value_or(-1);
+                    ++seconds;
+                    if (composition == 0) ++direct;
                 }
-                hudCard.hidden = !visible;
+                const bool visible = overlay->Visible() && started;
+                if (visible && (!measuring || each_second))
+                {
+                    const auto milliseconds = [](int microseconds) { return Decimal(microseconds < 0 ? -1 : microseconds / 1000.0); };
+                    const auto region = active_session->Region();
+                    std::vector<std::string> lines;
+                    lines.push_back(WithComma(overlay->Format(current_network->Label(), SystemBatteryPercent(), pictures.height)));
+                    lines.push_back(lunanx::TrFormat("Manette {} ms · Réseau {} ms{} · Image {} ms",
+                        {milliseconds(stats.input_delay_us),
+                         stats.transport_rtt_ms < 0 ? std::string("–") : std::to_string(stats.transport_rtt_ms),
+                         region.empty() ? std::string() : " (" + lunanx::RegionPlace(region) + ")",
+                         milliseconds(pictures.delay_us)}));
+                    // What the picture's time is made of, and its way to the screen.
+                    auto detail = lunanx::TrFormat("Décodage {} ms · Écran {} ms",
+                        {milliseconds(pictures.decode_us),
+                         milliseconds(pictures.delay_us < 0 ? -1 : pictures.delay_us - pictures.decode_us)});
+                    detail += " · " + lunanx::Tr(pictures.timed ? "Rapide" :
+                        preferences.picture_display == lunanx::PictureDisplay::Immediate ? "Immédiat" : "Synchronisé");
+                    if (composition >= 0) detail += ", " + lunanx::Tr(composition == 0 ? "direct" : "composé");
+                    if (received >= 0 && std::abs(received - overlay->Fps()) >= 2)
+                        detail += " · " + lunanx::TrFormat("{} images reçues", {std::to_string(std::lround(received))});
+                    lines.push_back(std::move(detail));
+                    screen->SetNote(MeasuresNote(lines, [pictureView convertSizeToBacking:pictureView.bounds.size],
+                                                 window.backingScaleFactor, pictures.width, pictures.height));
+                }
+                else if (!visible && measuring) screen->SetNote({});
+                measuring = visible;
             }
         }];
         [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
@@ -710,9 +779,8 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game, LunaW
                 return event;
             // The mouse: position in percent of the picture, which keeps its
             // shape inside the window, and movement in points.
-            NSView* content = window.contentView;
-            const NSPoint point = [content convertPoint:event.locationInWindow fromView:nil];
-            const NSRect bounds = content.bounds;
+            const NSPoint point = [pictureView convertPoint:event.locationInWindow fromView:nil];
+            const NSRect bounds = pictureView.bounds;
             if (!pointer->captured && !NSPointInRect(point, bounds))
                 return event;
             const auto shown = screen->GetStats();
@@ -785,7 +853,9 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game, LunaW
             pointer->Capture(false);
             [NSCursor.arrowCursor set];
             [timer invalidate];
+            [link invalidate];
             pictureView.sizeChanged = nil;
+            bare->Set(false);
             if (window.attachedSheet) [window endSheet:window.attachedSheet returnCode:NSAlertFirstButtonReturn];
             window.fullscreenChanged = libraryFullscreen;
             window.delegate = libraryDelegate;
@@ -814,10 +884,16 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game, LunaW
 
         const auto pictures = presenter.GetStats();
         const auto stats = session.Stats();
+        char display[240];
+        std::snprintf(display, sizeof display,
+            " decode_us=%d timed=%d composed=%d flight_us=%d stray=%.3f late_us=%d latest_us=%d seconds=%d direct=%d composition=%d",
+            pictures.decode_us, pictures.timed, pictures.composed, pictures.flight_us, pictures.stray, pictures.late_us,
+            pictures.latest_us, seconds, direct, composition);
         lunanx::LogRuntimeEvent("apple", "playback",
-            "pictures=" + std::to_string(pictures.shown) + " skipped=" + std::to_string(pictures.skipped) +
+            "pictures=" + std::to_string(pictures.shown) +
+            " skipped=" + std::to_string(pictures.decoded - std::min(pictures.decoded, pictures.shown)) +
             " longest_gap_ms=" + std::to_string(pictures.longest_gap.count()) +
-            " picture_delay_us=" + std::to_string(pictures.delay_us) +
+            " picture_delay_us=" + std::to_string(pictures.delay_us) + display +
             " hardware=" + (video.HardwareActive() ? "yes" : "no") +
             " rtt_ms=" + std::to_string(stats.transport_rtt_ms) + " rtt_p95_ms=" + std::to_string(stats.transport_rtt_p95_ms) +
             " controller_changes=" + std::to_string(stats.gamepad_changes) +

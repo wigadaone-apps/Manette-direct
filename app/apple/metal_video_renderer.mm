@@ -4,13 +4,15 @@
 #include "core/runtime_journal.hpp"
 
 #import <Metal/Metal.h>
+#import <objc/message.h>
+#import <objc/runtime.h>
 #include <CoreVideo/CVMetalTextureCache.h>
-#include <TargetConditionals.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <string>
+#include <utility>
 
 namespace lunaone::apple
 {
@@ -124,6 +126,13 @@ fragment float4 deblock_fragment(Varyings in [[stage_in]], texture2d<float> luma
                          deblock_offset(luma, p, int2(0, 1), p.y, size);
     return float4(clamp(result, 0.0, 1.0), 0.0, 0.0, 1.0);
 }
+
+// The note: its own pixels, as they are.
+fragment float4 note_fragment(Varyings in [[stage_in]], texture2d<float> note [[texture(0)]])
+{
+    constexpr sampler s(coord::normalized, address::clamp_to_edge, filter::nearest);
+    return note.sample(s, in.uv);
+}
 )";
 
 struct Uniforms
@@ -165,6 +174,10 @@ struct MetalVideoRenderer::State
     // The deblocking pass and the luma plane it writes, kept between pictures.
     id<MTLRenderPipelineState> deblock;
     id<MTLTexture> deblocked;
+    // What is written over the picture, and where.
+    id<MTLRenderPipelineState> note_pipeline;
+    id<MTLTexture> note;
+    MTLViewport note_place {};
     CAMetalLayer* layer;
     CVMetalTextureCacheRef cache = nullptr;
     Filter filter {};
@@ -181,7 +194,7 @@ MetalVideoRenderer::MetalVideoRenderer(std::unique_ptr<State> state) : state_(st
 
 MetalVideoRenderer::~MetalVideoRenderer() = default;
 
-std::unique_ptr<MetalVideoRenderer> MetalVideoRenderer::Create(Filter filter, bool immediate)
+std::unique_ptr<MetalVideoRenderer> MetalVideoRenderer::Create(Filter filter)
 {
     @autoreleasepool
     {
@@ -218,6 +231,17 @@ std::unique_ptr<MetalVideoRenderer> MetalVideoRenderer::Create(Filter filter, bo
                 lunanx::LogRuntimeEvent("apple", "deblock_unavailable",
                     std::string(error.localizedDescription.UTF8String ?: "?"));
         }
+        {
+            auto note = [[MTLRenderPipelineDescriptor alloc] init];
+            note.vertexFunction = descriptor.vertexFunction;
+            note.fragmentFunction = [library newFunctionWithName:@"note_fragment"];
+            auto target = note.colorAttachments[0];
+            target.pixelFormat = MTLPixelFormatBGRA8Unorm;
+            target.blendingEnabled = YES;
+            target.sourceRGBBlendFactor = target.sourceAlphaBlendFactor = MTLBlendFactorOne;
+            target.destinationRGBBlendFactor = target.destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+            state->note_pipeline = [state->device newRenderPipelineStateWithDescriptor:note error:&error];
+        }
         if (!state->queue || !state->pipeline ||
             CVMetalTextureCacheCreate(kCFAllocatorDefault, nullptr, state->device, nullptr, &state->cache) !=
                 kCVReturnSuccess)
@@ -240,12 +264,11 @@ std::unique_ptr<MetalVideoRenderer> MetalVideoRenderer::Create(Filter filter, bo
             layer.colorspace = space;
             CGColorSpaceRelease(space);
         }
-        layer.displaySyncEnabled = !immediate;
         state->layer = layer;
         lunanx::LogRuntimeEvent("apple", "picture_renderer",
             "metal device=" + std::string(state->device.name.UTF8String ?: "?") +
             " denoise=" + std::to_string(filter.denoise) + " sharpen=" + std::to_string(filter.sharpen) +
-            " deblock=" + (state->deblock ? "1" : "0") + " immediate=" + (immediate ? "1" : "0"));
+            " deblock=" + (state->deblock ? "1" : "0"));
         return std::unique_ptr<MetalVideoRenderer>(new MetalVideoRenderer(std::move(state)));
     }
 }
@@ -261,22 +284,61 @@ void MetalVideoRenderer::SetSize(CGSize pixels)
     if (size.width >= 1 && size.height >= 1) state_->size = size;
 }
 
+std::optional<int> MetalVideoRenderer::Composition() const
+{
+    // macOS keeps this answer to itself: asked only where it exists, as a number.
+    static const SEL question = NSSelectorFromString(@"displayCompositingInternalStatus");
+    static const bool known = [] {
+        const Method method = class_getInstanceMethod(CAMetalLayer.class, question);
+        const char* const type = method ? method_getTypeEncoding(method) : nullptr;
+        return type && std::strchr("cCsSiIlLqQB", type[0]) && method_getNumberOfArguments(method) == 2;
+    }();
+    if (!known) return {};
+    return reinterpret_cast<int (*)(id, SEL)>(objc_msgSend)(state_->layer, question);
+}
+
 void MetalVideoRenderer::SetSurfaces(int count) { state_->layer.maximumDrawableCount = std::clamp(count, 2, 3); }
 
-bool MetalVideoRenderer::Render(const std::function<CVPixelBufferRef()>& take,
-                                std::function<void(CFTimeInterval at)> shown)
+void MetalVideoRenderer::SetDisplaySync(bool on)
+{
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    state_->layer.displaySyncEnabled = on;
+    [CATransaction commit];
+}
+
+void MetalVideoRenderer::SetNote(std::optional<Note> note)
+{
+    auto& state = *state_;
+    state.note = nil;
+    if (!note || !state.note_pipeline || note->width <= 0 || note->height <= 0 ||
+        note->pixels.size() < static_cast<std::size_t>(note->width) * note->height * 4)
+        return;
+    auto description = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+                                                                          width:static_cast<NSUInteger>(note->width)
+                                                                         height:static_cast<NSUInteger>(note->height)
+                                                                      mipmapped:NO];
+    description.usage = MTLTextureUsageShaderRead;
+    state.note = [state.device newTextureWithDescriptor:description];
+    [state.note replaceRegion:MTLRegionMake2D(0, 0, description.width, description.height) mipmapLevel:0
+                    withBytes:note->pixels.data() bytesPerRow:description.width * 4];
+    state.note_place = {static_cast<double>(note->x), static_cast<double>(note->y), static_cast<double>(note->width),
+                        static_cast<double>(note->height), 0, 1};
+}
+
+std::optional<DrawnPicture> MetalVideoRenderer::Render(const std::function<CVPixelBufferRef()>& take, bool present, Told told)
 {
     @autoreleasepool
     {
         auto& state = *state_;
         const CGSize size = state.size;
         if (size.width < 1 || size.height < 1)
-            return false;
+            return {};
         if (!CGSizeEqualToSize(state.layer.drawableSize, size))
             state.layer.drawableSize = size;
         id<CAMetalDrawable> drawable = [state.layer nextDrawable];
         if (!drawable)
-            return false;
+            return {};
         // Released when this returns; the GPU's work keeps its own reference.
         struct Owned
         {
@@ -285,28 +347,28 @@ bool MetalVideoRenderer::Render(const std::function<CVPixelBufferRef()>& take,
         } const owned {take()};
         const auto image = owned.image;
         if (!image)
-            return false;
+            return {};
         const OSType format = CVPixelBufferGetPixelFormatType(image);
         if (format != kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange &&
             format != kCVPixelFormatType_420YpCbCr8BiPlanarFullRange)
-            return false;
+            return {};
         const auto width = CVPixelBufferGetWidthOfPlane(image, 0);
         const auto height = CVPixelBufferGetHeightOfPlane(image, 0);
         const auto chroma_width = CVPixelBufferGetWidthOfPlane(image, 1);
         const auto chroma_height = CVPixelBufferGetHeightOfPlane(image, 1);
         if (!width || !height || !chroma_width || !chroma_height)
-            return false;
+            return {};
 
         CVMetalTextureRef luma = nullptr;
         CVMetalTextureRef chroma = nullptr;
         if (CVMetalTextureCacheCreateTextureFromImage(kCFAllocatorDefault, state.cache, image, nullptr,
                 MTLPixelFormatR8Unorm, width, height, 0, &luma) != kCVReturnSuccess)
-            return false;
+            return {};
         if (CVMetalTextureCacheCreateTextureFromImage(kCFAllocatorDefault, state.cache, image, nullptr,
                 MTLPixelFormatRG8Unorm, chroma_width, chroma_height, 1, &chroma) != kCVReturnSuccess)
         {
             CFRelease(luma);
-            return false;
+            return {};
         }
         Uniforms uniforms {};
         const float* matrix = MatrixFor(image);
@@ -369,20 +431,28 @@ bool MetalVideoRenderer::Render(const std::function<CVPixelBufferRef()>& take,
         [encoder setFragmentTexture:CVMetalTextureGetTexture(chroma) atIndex:1];
         [encoder setFragmentBytes:&uniforms length:sizeof(uniforms) atIndex:0];
         [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
+        if (state.note)
+        {
+            [encoder setViewport:state.note_place];
+            [encoder setRenderPipelineState:state.note_pipeline];
+            [encoder setFragmentTexture:state.note atIndex:0];
+            [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
+        }
         [encoder endEncoding];
-        if (shown)
-            [drawable addPresentedHandler:^(id<MTLDrawable> presented) { shown(presented.presentedTime); }];
-        [commands presentDrawable:drawable];
+        if (told.shown)
+            [drawable addPresentedHandler:^(id<MTLDrawable> presented) { told.shown(presented.presentedTime); }];
+        if (present) [commands presentDrawable:drawable];
 
         // The decoded surface must outlive the GPU work that samples it.
         CVPixelBufferRetain(image);
-        [commands addCompletedHandler:^(id<MTLCommandBuffer>) {
+        [commands addCompletedHandler:^(id<MTLCommandBuffer> done) {
             CFRelease(luma);
             CFRelease(chroma);
             CVPixelBufferRelease(image);
+            if (told.drawn) told.drawn(done.GPUEndTime);
         }];
         [commands commit];
-        return true;
+        return DrawnPicture {drawable, commands};
     }
 }
 

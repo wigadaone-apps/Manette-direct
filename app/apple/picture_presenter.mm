@@ -2,18 +2,62 @@
 // Manette Directe, 2027-01-01.
 
 #include "picture_presenter.hpp"
+#include "timed_hand_over.hpp"
+#include "core/runtime_journal.hpp"
+#include "stream/picture_schedule.hpp"
 #include "stream/presentation_pacer.hpp"
+#include "stream/screen_clock.hpp"
 
 #import <Foundation/Foundation.h>
 
 #include <algorithm>
-#include <atomic>
+#include <cstdio>
+#include <cstdlib>
 #include <mutex>
+#include <string>
 #include <utility>
 
 namespace lunaone::apple
 {
+namespace
+{
+using namespace std::chrono_literals;
+using lunanx::PictureDisplay;
 using lunanx::PresentationPacer;
+using Clock = PicturePresenter::Clock;
+
+// The screen's clock stops when the Mac sleeps, this one does not: only the
+// distance between now and then counts.
+Clock::time_point SteadyTime(CFTimeInterval at)
+{
+    const auto now = Clock::now();
+    return now - std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(CACurrentMediaTime() - at));
+}
+
+double Milliseconds(Clock::duration time) { return std::chrono::duration<double, std::milli>(time).count(); }
+
+// How long macOS keeps its own timing at the start: it takes a picture straight
+// to the screen about a second after the game fills it.
+constexpr auto kLearning = 2s;
+
+// For the tests, on a Mac without a real screen, where macOS never says when a
+// picture showed: what a screen would have answered.
+struct StandInScreen
+{
+    const bool used = std::getenv("MANETTE_ESSAI_ECRAN") != nullptr;
+    Clock::time_point tick {};
+
+    std::optional<Clock::time_point> Answer(const PictureJourney& journey, bool presented, Clock::duration period) const
+    {
+        if (!used || tick == Clock::time_point {}) return {};
+        if (!presented) return journey.handed + 1500us;
+        // A refresh 3 ms after the beat, and one more to wait, as on a real one.
+        const auto first = tick + 3ms;
+        const auto since = Clock::now() - first;
+        return first + period * (since / period + 2);
+    }
+};
+} // namespace
 
 // Everything but the figures belongs to the queue.
 struct PicturePresenter::State : std::enable_shared_from_this<PicturePresenter::State>
@@ -22,20 +66,35 @@ struct PicturePresenter::State : std::enable_shared_from_this<PicturePresenter::
     dispatch_source_t timer;
     std::unique_ptr<MetalVideoRenderer> renderer;
     VideoDecoder* decoder = nullptr;
-    PresentationPacer pacer;
+    PictureDisplay display = PictureDisplay::Timed;
     std::function<void()> first;
-    std::uint64_t taken = 0;
-    Clock::time_point last_drawn {};
+
+    // macOS's own timing.
+    PresentationPacer pacer;
     // The screen said when it showed a picture.
     bool told = false;
 
+    // Ours.
+    lunanx::ScreenClock clock;
+    lunanx::PictureSchedule schedule;
+    std::unique_ptr<TimedHandOver> hand;
+    bool timed = false, unfit = false;
+    // Since when the screen, and the picture's size on it, are the same.
+    Clock::time_point same_since {};
+    CGSize size {};
+    bool steady = true;
+    // Pictures in a row the screen said nothing about.
+    int silent = 0;
+    StandInScreen stand_in;
+
     mutable std::mutex mutex;
     Stats stats;
-    double delay_ms = -1;
+    Clock::time_point last_shown {};
+    double delay_ms = -1, decode_ms = -1, late_ms = -1;
 
     void Obey(PresentationPacer::Step step)
     {
-        if (step.draw) Draw();
+        if (step.draw) Draw(true);
         else if (step.wake)
         {
             const auto wait = std::max(*step.wake - Clock::now(), Clock::duration::zero());
@@ -45,90 +104,209 @@ struct PicturePresenter::State : std::enable_shared_from_this<PicturePresenter::
         }
     }
 
-    void Draw()
+    void Arrive()
     {
         if (!decoder) return;
-        const std::weak_ptr<State> weak = weak_from_this();
-        // The picture's own date and number, set below: the handler runs once it
-        // is on the screen, then waits for its turn on the queue.
-        struct Sent
         {
-            Clock::time_point received;
-            std::uint64_t number = 0;
-        };
-        const auto sent = std::make_shared<Sent>();
-        const auto shown = [weak, sent](CFTimeInterval at) {
-            const auto now = Clock::now();
-            // The screen's clock stops when the Mac sleeps: only the distance counts.
-            const auto ago = std::chrono::duration_cast<Clock::duration>(
-                std::chrono::duration<double>(std::max(0.0, CACurrentMediaTime() - at)));
-            const auto state = weak.lock();
-            if (!state) return;
-            // A picture that never showed, or a screen that does not say.
-            if (at <= 0) return;
-            dispatch_async(state->queue, ^{ state->Shown(sent->number, now - ago, sent->received); });
-        };
-        // Read while the picture is surely still there.
-        int width = 0, height = 0;
+            std::lock_guard lock(mutex);
+            ++stats.decoded;
+        }
+        if (display == PictureDisplay::Immediate)
+        {
+            Draw(true);
+            return;
+        }
+        const auto now = Clock::now();
+        if (display == PictureDisplay::Timed) ChooseTiming(now);
+        if (timed) Draw(false);
+        else Obey(pacer.PictureReady(now));
+    }
+
+    void ChooseTiming(Clock::time_point now)
+    {
+        if (same_since == Clock::time_point {}) same_since = now;
+        const bool wanted = !unfit && clock.Ready(now) && now - same_since > kLearning;
+        if (wanted == timed) return;
+        timed = wanted;
+        silent = 0;
+        if (timed)
+        {
+            schedule.Reset();
+            if (!hand)
+            {
+                const std::weak_ptr<State> weak = weak_from_this();
+                hand = std::make_unique<TimedHandOver>([weak](const PictureJourney& journey) {
+                    const auto state = weak.lock();
+                    if (!state) return;
+                    state->Count(journey, journey.handed);
+                    state->CountLate(journey.handed - journey.planned);
+                });
+            }
+            renderer->SetSurfaces(3);
+        }
+        else
+        {
+            hand->Clear();
+            pacer.Reset();
+        }
+        renderer->SetDisplaySync(!timed);
+        char text[160];
+        std::snprintf(text, sizeof text, "timed=%d refresh_ms=%.4f spread_ms=%.3f flight_ms=%.2f stray=%.2f composed=%d", timed,
+                      Milliseconds(clock.Period()), clock.Spread(), Milliseconds(schedule.Flight()), schedule.Stray(),
+                      schedule.Composed());
+        lunanx::LogRuntimeEvent("apple", "picture_timing", text);
+    }
+
+    // The screen or the picture's place on it changed: macOS's own timing for a
+    // while, and another chance.
+    void StartOver()
+    {
+        same_since = Clock::now();
+        unfit = !steady;
+        if (timed) ChooseTiming(same_since);
+    }
+
+    // `present`: to the screen as soon as it is drawn; otherwise at its own time.
+    void Draw(bool present)
+    {
+        if (!decoder) return;
+        if (!present) hand->Prune();
+        const std::weak_ptr<State> weak = weak_from_this();
+        // Its dates, set here before the picture leaves; the handlers run later,
+        // and wait for their turn on the queue.
+        const auto journey = std::make_shared<PictureJourney>();
         const auto take = [&] {
             const auto picture = decoder->TakeFrame();
-            sent->received = picture.received;
+            journey->received = picture.received;
+            journey->decoded = picture.decoded;
+            journey->began = Clock::now();
             if (picture.image)
             {
-                width = static_cast<int>(CVPixelBufferGetWidth(picture.image));
-                height = static_cast<int>(CVPixelBufferGetHeight(picture.image));
+                journey->width = static_cast<int>(CVPixelBufferGetWidth(picture.image));
+                journey->height = static_cast<int>(CVPixelBufferGetHeight(picture.image));
             }
             return picture.image;
         };
-        if (!renderer->Render(take, shown)) return;
-        const auto now = Clock::now();
-        sent->number = pacer.Drawn(now);
-        ++taken;
+        MetalVideoRenderer::Told told;
+        if (!present)
+            told.drawn = [weak, journey](CFTimeInterval at) {
+                const auto state = weak.lock();
+                if (!state || at <= 0) return;
+                const auto drawn = SteadyTime(at);
+                dispatch_async(state->queue, ^{ state->schedule.Drew(drawn - journey->began); });
+            };
+        told.shown = [weak, journey, present](CFTimeInterval at) {
+            const auto state = weak.lock();
+            if (!state) return;
+            const auto shown = at > 0 ? std::optional(SteadyTime(at)) : std::nullopt;
+            dispatch_async(state->queue, ^{
+                state->Shown(*journey, present, shown ? shown : state->stand_in.Answer(*journey, present, state->clock.Period()));
+            });
+        };
+        const auto drawn = renderer->Render(take, present, std::move(told));
+        if (!drawn) return;
+        if (present)
         {
-            std::lock_guard lock(mutex);
-            ++stats.shown;
-            stats.width = width;
-            stats.height = height;
-            stats.skipped = decoder->DecodedFrames() - taken;
-            if (last_drawn != Clock::time_point {})
-                stats.longest_gap = std::max(stats.longest_gap,
-                                             std::chrono::duration_cast<std::chrono::milliseconds>(now - last_drawn));
+            const auto now = Clock::now();
+            journey->number = pacer.Drawn(now);
+            Count(*journey, now);
         }
-        last_drawn = now;
+        else
+        {
+            const auto plan = schedule.Add(clock, journey->began);
+            journey->number = plan.number;
+            journey->planned = plan.at;
+            hand->Add({*drawn, journey}, plan.at, clock.Period());
+        }
         if (first) std::exchange(first, {})();
     }
 
-    void Shown(std::uint64_t number, Clock::time_point at, Clock::time_point received)
+    // One more on its way to the screen. Any thread.
+    void Count(const PictureJourney& journey, Clock::time_point now)
+    {
+        std::lock_guard lock(mutex);
+        ++stats.shown;
+        stats.width = journey.width;
+        stats.height = journey.height;
+        if (last_shown != Clock::time_point {})
+            stats.longest_gap = std::max(stats.longest_gap, std::chrono::duration_cast<std::chrono::milliseconds>(now - last_shown));
+        last_shown = now;
+    }
+
+    void CountLate(Clock::duration late)
+    {
+        std::lock_guard lock(mutex);
+        // A picture kept for the next refresh is another matter.
+        if (late > 5ms) return;
+        late_ms = late_ms < 0 ? Milliseconds(late) : late_ms + (Milliseconds(late) - late_ms) / 100;
+        stats.late_us = static_cast<int>(late_ms * 1000);
+        stats.latest_us = std::max(stats.latest_us, static_cast<int>(Milliseconds(late) * 1000));
+    }
+
+    void Shown(const PictureJourney& journey, bool presented, std::optional<Clock::time_point> at)
     {
         if (!decoder) return;
+        if (at) Measure(journey, *at);
+        if (!presented)
         {
-            const double delay = std::chrono::duration<double, std::milli>(at - received).count();
-            std::lock_guard lock(mutex);
-            delay_ms = delay_ms < 0 ? delay : delay_ms + (delay - delay_ms) / 30;
-            stats.delay_us = static_cast<int>(delay_ms * 1000);
+            // Another one went in its place: it never left.
+            if (!timed || journey.handed == Clock::time_point {}) return;
+            silent = at ? 0 : silent + 1;
+            if (at) schedule.Showed(clock, journey.number, journey.handed, *at);
+            else schedule.Lost(clock, journey.number);
+            if (schedule.Unfit(clock) || silent >= 60)
+            {
+                unfit = true;
+                ChooseTiming(Clock::now());
+            }
+            return;
         }
+        // A picture that never showed, or a screen that does not say.
+        if (!at || display == PictureDisplay::Immediate) return;
         // The pacer keeps the pictures from queuing from now on: a third surface
         // spares the wait for a free one.
         if (!told) renderer->SetSurfaces(3);
         told = true;
-        Obey(pacer.Shown(number, at, Clock::now()));
+        if (timed) return;
+        clock.Confirm(*at);
+        Obey(pacer.Shown(journey.number, *at, Clock::now()));
+    }
+
+    void Measure(const PictureJourney& journey, Clock::time_point at)
+    {
+        const auto follow = [](double& mean, double value) { mean = mean < 0 ? value : mean + (value - mean) / 30; };
+        std::lock_guard lock(mutex);
+        follow(delay_ms, Milliseconds(at - journey.received));
+        follow(decode_ms, Milliseconds(journey.decoded - journey.received));
+        stats.delay_us = static_cast<int>(delay_ms * 1000);
+        stats.decode_us = static_cast<int>(decode_ms * 1000);
+        stats.timed = timed;
+        stats.composed = timed && schedule.Composed();
+        stats.flight_us = timed ? static_cast<int>(Milliseconds(schedule.Flight()) * 1000) : -1;
+        stats.stray = timed ? schedule.Stray() : 0;
     }
 };
 
-PicturePresenter::PicturePresenter(std::unique_ptr<MetalVideoRenderer> renderer, bool immediate, std::function<void()> first)
+PicturePresenter::PicturePresenter(std::unique_ptr<MetalVideoRenderer> renderer, PictureDisplay display, std::function<void()> first)
     : state_(std::make_shared<State>())
 {
     auto& state = *state_;
     state.queue = dispatch_queue_create("app.manettedirecte.image",
         dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0));
     state.renderer = std::move(renderer);
-    state.pacer.SetImmediate(immediate);
+    state.display = display;
+    if (display == PictureDisplay::Immediate)
+    {
+        state.renderer->SetDisplaySync(false);
+        state.renderer->SetSurfaces(3);
+    }
     state.first = std::move(first);
     // Strict: the system must not group its wake-ups with others.
     state.timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, DISPATCH_TIMER_STRICT, state.queue);
     const std::weak_ptr<State> weak = state_;
     dispatch_source_set_event_handler(state.timer, ^{
-        if (const auto living = weak.lock()) living->Obey(living->pacer.Timer(Clock::now()));
+        const auto living = weak.lock();
+        if (living && !living->timed) living->Obey(living->pacer.Timer(Clock::now()));
     });
     dispatch_source_set_timer(state.timer, DISPATCH_TIME_FOREVER, DISPATCH_TIME_FOREVER, 0);
     dispatch_activate(state.timer);
@@ -139,10 +317,14 @@ PicturePresenter::~PicturePresenter()
     Stop();
     dispatch_source_cancel(state_->timer);
     const auto state = state_;
-    dispatch_sync(state->queue, ^{ state->renderer.reset(); });
+    dispatch_sync(state->queue, ^{
+        state->hand.reset();
+        state->renderer.reset();
+    });
 }
 
 CALayer* PicturePresenter::Layer() const { return state_->renderer->Layer(); }
+std::optional<int> PicturePresenter::Composition() const { return state_->renderer->Composition(); }
 
 void PicturePresenter::Follow(VideoDecoder& decoder)
 {
@@ -157,31 +339,57 @@ void PicturePresenter::Stop()
     dispatch_sync(state->queue, ^{
         state->decoder = nullptr;
         state->first = {};
+        if (state->hand) state->hand->Clear();
     });
 }
 
 void PicturePresenter::PictureReady()
 {
     const auto state = state_;
-    dispatch_async(state->queue, ^{
-        if (state->decoder) state->Obey(state->pacer.PictureReady(Clock::now()));
-    });
+    dispatch_async(state->queue, ^{ state->Arrive(); });
 }
 
 void PicturePresenter::SetSize(CGSize pixels)
 {
     const auto state = state_;
     dispatch_async(state->queue, ^{
-        if (state->renderer) state->renderer->SetSize(pixels);
+        if (!state->renderer || CGSizeEqualToSize(state->size, pixels)) return;
+        state->size = pixels;
+        state->renderer->SetSize(pixels);
+        state->StartOver();
     });
 }
 
-void PicturePresenter::SetRefreshRate(double hertz)
+void PicturePresenter::SetRefreshRate(double hertz, bool steady)
 {
     if (hertz <= 0) return;
     const auto period = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(1.0 / hertz));
     const auto state = state_;
-    dispatch_async(state->queue, ^{ state->pacer.SetRefresh(period); });
+    dispatch_async(state->queue, ^{
+        state->pacer.SetRefresh(period);
+        state->clock.Reset(period);
+        state->steady = steady;
+        state->StartOver();
+    });
+}
+
+void PicturePresenter::Refreshed(CFTimeInterval at)
+{
+    const auto state = state_;
+    const auto time = SteadyTime(at);
+    dispatch_async(state->queue, ^{
+        state->clock.Tick(time);
+        state->stand_in.tick = time;
+    });
+}
+
+void PicturePresenter::SetNote(std::optional<MetalVideoRenderer::Note> note)
+{
+    const auto state = state_;
+    const auto shared = std::make_shared<std::optional<MetalVideoRenderer::Note>>(std::move(note));
+    dispatch_async(state->queue, ^{
+        if (state->renderer) state->renderer->SetNote(std::move(*shared));
+    });
 }
 
 PicturePresenter::Stats PicturePresenter::GetStats() const

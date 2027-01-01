@@ -73,6 +73,8 @@ class PerformanceOverlay
     }
 
     bool Visible() const { return visible_.load(); }
+    // Pictures shown a second.
+    double Fps() const { return sampler_.ready() ? sampler_.fps() : 0; }
 
     std::string Format(const std::string& connection = {}, int battery_percent = -1, int decoded_height = 0) const
     {

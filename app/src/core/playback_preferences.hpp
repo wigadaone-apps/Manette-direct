@@ -71,6 +71,14 @@ H264Profile OfferedH264Profile(QualityProfile profile, H264Profile platform_defa
 // Stable never asks for more than this, whatever the maximum bitrate setting.
 inline constexpr int StableBitrateCeilingMbps = 10;
 const char* PlaybackPriorityLabel(PlaybackPriority priority);
+// When a decoded picture goes to the screen (app/apple/picture_presenter.hpp):
+// between two refreshes, at the app's own time; as soon as it is drawn, in the
+// middle of a refresh if need be; or when the system says.
+enum class PictureDisplay { Timed = 0, Immediate = 1, Synchronized = 2 };
+inline constexpr std::array PictureDisplays{PictureDisplay::Timed, PictureDisplay::Immediate, PictureDisplay::Synchronized};
+// Where a Luna server is ("eu-west-3": Paris), in the interface's language; the
+// region's own name when it is not known.
+std::string RegionPlace(const std::string& region);
 
 struct PlaybackPreferences
 {
@@ -111,9 +119,7 @@ struct PlaybackPreferences
     // Every controller read straight from its HID reports, even those macOS
     // knows (app/apple/hid_gamepads.hpp); off, only those it does not know.
     bool direct_controller = false;
-    // Each picture goes to the screen as soon as it is drawn, in the middle of
-    // a refresh if need be.
-    bool immediate_display = false;
+    PictureDisplay picture_display = PictureDisplay::Timed;
     // Its size and opacity in percent, and where it was moved: x from the
     // left (0) to the right (100), y from the top (0) to the bottom (100) of
     // the room around it. Also changed in the game, and kept from there.

@@ -30,11 +30,12 @@ class VideoDecoder
         std::uint64_t restarts;
         OSStatus last_error;
     };
-    // A decoded picture, retained for its owner, and when its last packet came.
+    // A decoded picture, retained for its owner: when its last packet came, when
+    // it was decoded.
     struct Picture
     {
         CVImageBufferRef image = nullptr;
-        std::chrono::steady_clock::time_point received {};
+        std::chrono::steady_clock::time_point received {}, decoded {};
     };
 
     // `frame_ready` is called after each decoded picture, on VideoToolbox's thread.

@@ -1,14 +1,27 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
+#import <Metal/Metal.h>
 #import <QuartzCore/QuartzCore.h>
 #include <CoreVideo/CoreVideo.h>
 
+#include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
+#include <vector>
 
 namespace lunaone::apple
 {
+
+// A picture drawn and not shown yet.
+struct DrawnPicture
+{
+    id<CAMetalDrawable> drawable = nil;
+    id<MTLCommandBuffer> commands = nil;
+    // The GPU is done with it.
+    bool Ready() const { return commands.status >= MTLCommandBufferStatusCompleted; }
+};
 
 // The picture path of LunaNX and NxNow on Metal. The decoder's 4:2:0 planes
 // reach the GPU without a copy and are converted with the BT.601, BT.709 or
@@ -27,15 +40,27 @@ class MetalVideoRenderer
         // the blocks compression leaves on the luma plane, on the GPU.
         bool deblock = false;
     };
+    // Something to read over the picture, drawn in the picture itself: a view
+    // above it would take away its direct way to the screen.
+    struct Note
+    {
+        // B, G, R and premultiplied A, one of these pixels for one of the screen's.
+        std::vector<std::uint8_t> pixels;
+        int width = 0, height = 0;
+        // Its top left corner.
+        int x = 0, y = 0;
+    };
 
-    // Returns null when Metal or the shader is unavailable. `immediate`: pictures
-    // reach the screen without waiting for its refresh.
-    static std::unique_ptr<MetalVideoRenderer> Create(Filter filter, bool immediate);
+    // Returns null when Metal or the shader is unavailable.
+    static std::unique_ptr<MetalVideoRenderer> Create(Filter filter);
     ~MetalVideoRenderer();
     MetalVideoRenderer(const MetalVideoRenderer&) = delete;
     MetalVideoRenderer& operator=(const MetalVideoRenderer&) = delete;
 
     CALayer* Layer() const;
+    // What the system says of the last pictures: 0 when they go straight to the
+    // screen; nothing where it does not say. Main thread.
+    std::optional<int> Composition() const;
 
     // All below on one thread, which need not be the interface's.
     // The size to draw at, in the screen's own pixels.
@@ -43,13 +68,24 @@ class MetalVideoRenderer
     // Two at first: what waits for the screen is one picture at most. Three when
     // the caller sees to that itself.
     void SetSurfaces(int count);
-    // Draws a picture aspect-fit and hands it to the screen for its next
-    // refresh. Waits for a surface to draw on first, and only then asks `take`
-    // for the picture (retained, or none): the newest one, not the one there
-    // was before the wait. `shown` is called from another thread once the
-    // screen shows it, with the time it did (CACurrentMediaTime), 0 when it
-    // never will. False when nothing was drawn.
-    bool Render(const std::function<CVPixelBufferRef()>& take, std::function<void(CFTimeInterval at)> shown);
+    // On at first: the system shows a picture at the start of a refresh. Off, as
+    // soon as it is handed over, in the middle of one if need be.
+    void SetDisplaySync(bool on);
+    void SetNote(std::optional<Note> note);
+    // What happens to a picture, told from other threads.
+    struct Told
+    {
+        // The GPU is done with it.
+        std::function<void(CFTimeInterval at)> drawn;
+        // The screen shows it: the time it did, 0 when it never will.
+        std::function<void(CFTimeInterval at)> shown;
+    };
+    // Draws a picture aspect-fit. Waits for a surface to draw on first, and only
+    // then asks `take` for the picture (retained, or none): the newest one, not
+    // the one there was before the wait. `present`: it goes to the screen as soon
+    // as it is drawn; otherwise when the caller presents what this returns.
+    // Times are CACurrentMediaTime's. Nothing when nothing was drawn.
+    std::optional<DrawnPicture> Render(const std::function<CVPixelBufferRef()>& take, bool present, Told told);
 
   private:
     struct State;

@@ -240,6 +240,9 @@ int main(int count, char** arguments)
         std::filesystem::create_directories(folder);
         const auto data = std::filesystem::absolute(folder) / "donnees";
         setenv("MANETTE_DATA_DIR", data.c_str(), 1);
+        // This Mac has no real screen: macOS never says when a picture showed. The
+        // answers of a screen are made up, the rest is real.
+        setenv("MANETTE_ESSAI_ECRAN", "1", 1);
         const auto picture = [&](const std::string& name) {
             const auto path = folder + "/" + name + ".png";
             std::system(("/usr/sbin/screencapture -x '" + path + "'").c_str());
@@ -284,6 +287,10 @@ int main(int count, char** arguments)
             preferences.direct_controller = direct;
             // The second one in the window.
             preferences.fullscreen = !direct;
+            // The measures, without a controller to ask for them: in a card on a
+            // 16:9 screen, in the black bar of a 16:10 window.
+            preferences.diagnostics = true;
+            if (direct) [window setContentSize:NSMakeSize(1280, 800)];
             lunanx::SavePlaybackPreferences(preferences);
             fausse_luna::Server server;
             SlowLuna client(server, direct ? 0ms : 4000ms);
@@ -360,17 +367,27 @@ int main(int count, char** arguments)
         pad.reset();
 
         std::printf("\n== Journal\n");
-        std::string line, last;
+        std::string line;
+        int games = 0;
         for (std::ifstream journal(lunanx::RuntimeJournalPath()); std::getline(journal, line);)
         {
             std::printf("%s\n", line.c_str());
-            if (line.find("playback") != line.npos && line.find("pictures=") != line.npos) last = line;
+            if (line.find("playback") == line.npos || line.find("pictures=") == line.npos) continue;
+            ++games;
+            line.replace(line.find("detail="), 7, " ");
+            const auto figure = [&](const std::string& name) {
+                const auto at = line.find(" " + name + "=");
+                return at == line.npos ? -1 : std::atoi(line.c_str() + at + name.size() + 2);
+            };
+            std::printf("Partie %d : %d images, %d sautées, de l'image reçue à l'écran %.1f ms dont décodage %.1f, remises à l'écran "
+                        "%.3f ms après l'heure en moyenne, %.3f au pire\n", games, figure("pictures"), figure("skipped"),
+                        figure("picture_delay_us") / 1000., figure("decode_us") / 1000., figure("late_us") / 1000.,
+                        figure("latest_us") / 1000.);
+            Check(figure("pictures") > 200, "les images s'affichent");
+            Check(figure("timed") == 1, "elles vont à l'écran à leur heure");
+            Check(figure("late_us") >= 0 && figure("late_us") < 500, "et l'heure est tenue");
         }
-        const auto figure = [&](const std::string& name) {
-            const auto at = last.find(name + "=");
-            return at == last.npos ? -1 : std::atoi(last.c_str() + at + name.size() + 1);
-        };
-        Check(figure("pictures") > 200, "les images s'affichent");
+        Check(games == 2, "les deux parties sont au journal");
         std::printf("%s\n", failures ? "ÉCHEC" : "TOUT EST BON");
         return failures ? 1 : 0;
     }

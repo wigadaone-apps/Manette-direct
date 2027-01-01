@@ -92,6 +92,18 @@ H264Profile OfferedH264Profile(QualityProfile profile, H264Profile platform_defa
     }
 }
 
+std::string RegionPlace(const std::string& region)
+{
+    // Amazon's own regions, as its game servers are named.
+    static constexpr std::pair<const char*, const char*> places[] = {
+        {"eu-west-3", "Paris"}, {"eu-west-2", "Londres"}, {"eu-west-1", "Irlande"}, {"eu-central-1", "Francfort"},
+        {"eu-central-2", "Zurich"}, {"eu-south-1", "Milan"}, {"eu-south-2", "Espagne"}, {"eu-north-1", "Stockholm"},
+        {"us-east-1", "Virginie"}, {"us-east-2", "Ohio"}, {"us-west-1", "Californie"}, {"us-west-2", "Oregon"}};
+    for (const auto& [name, place] : places)
+        if (region == name) return Tr(place);
+    return region;
+}
+
 bool ValidPlaybackPreferences(const PlaybackPreferences& settings)
 {
     const auto& markets = luna::AmazonMarkets();
@@ -106,6 +118,7 @@ bool ValidPlaybackPreferences(const PlaybackPreferences& settings)
            Contains(Sensitivities, settings.mouse_sensitivity) && Contains(Sensitivities, settings.stick_sensitivity) &&
            Contains(KeyboardSizes, settings.keyboard_size) && Contains(KeyboardOpacities, settings.keyboard_opacity) &&
            Contains(ui::ArtworkCacheSizes, settings.artwork_cache_mb) && Contains(VideoEngines, settings.video_engine) &&
+           Contains(PictureDisplays, settings.picture_display) &&
            settings.keyboard_x >= 0 && settings.keyboard_x <= 100 && settings.keyboard_y >= 0 &&
            settings.keyboard_y <= 100 &&
            (settings.profile == QualityProfile::None || Contains(QualityProfiles, settings.profile)) &&
@@ -371,11 +384,13 @@ PlaybackPreferences LoadPlaybackPreferences()
                             if (file >> engine && Contains(VideoEngines, static_cast<VideoEngine>(engine)))
                                 extended.video_engine = static_cast<VideoEngine>(engine);
                             // Then the controller's vibrations and its direct
-                            // reading, and the immediate display.
-                            bool rumble = true, direct = false, immediate = false;
+                            // reading, and when the pictures go to the screen.
+                            bool rumble = true, direct = false;
                             if (file >> rumble) extended.rumble = rumble;
                             if (file >> direct) extended.direct_controller = direct;
-                            if (file >> immediate) extended.immediate_display = immediate;
+                            int display = 0;
+                            if (file >> display && Contains(PictureDisplays, static_cast<PictureDisplay>(display)))
+                                extended.picture_display = static_cast<PictureDisplay>(display);
                         }
                         else
                         {
@@ -418,7 +433,7 @@ bool SavePlaybackPreferences(const PlaybackPreferences& settings)
              << settings.select_stick_clicks << ' ' << settings.select_dpad << ' ' << settings.select_face_stick << ' '
              << settings.face_buttons_stick << ' ' << settings.ui_gpu << ' ' << settings.artwork_cache_mb << ' '
              << static_cast<int>(settings.video_engine) << ' ' << settings.rumble << ' ' << settings.direct_controller
-             << ' ' << settings.immediate_display << '\n';
+             << ' ' << static_cast<int>(settings.picture_display) << '\n';
         if (!WriteFileAtomically(Path(), file.str())) return false;
     }
     g_revision.fetch_add(1);
@@ -694,8 +709,10 @@ std::vector<PlaybackChoice> PlaybackChoices(const PlaybackPreferences& settings,
         append("Filtre d’image", &PlaybackPreferences::filter,
             std::vector<PlaybackFilter>(Filters.begin(), Filters.end()),
             {Tr("Désactivé"), Tr("Standard"), Tr("Renforcé")});
+    std::vector<std::string> places;
+    for (const std::string region : Regions) places.push_back(region == "Auto" ? Tr("Automatique") : RegionPlace(region));
     append("Région du serveur", &PlaybackPreferences::region,
-        std::vector<std::string>(Regions.begin(), Regions.end()), std::vector<std::string>(Regions.begin(), Regions.end()));
+        std::vector<std::string>(Regions.begin(), Regions.end()), std::move(places));
     numbers("Tampon audio", &PlaybackPreferences::buffer_ms, Buffers, " ms");
     toggle("Infos techniques en jeu", &PlaybackPreferences::diagnostics, "Désactivé", "Activé");
     // The interface, under its own heading: its drawing (the GPU where the
@@ -745,10 +762,12 @@ std::vector<PlaybackChoice> PlaybackChoices(const PlaybackPreferences& settings,
     }
     if (mac_choices)
     {
-        append("Affichage des images", &PlaybackPreferences::immediate_display, {false, true},
-               {Tr("Synchronisé"), Tr("Immédiat")});
-        choices.back().note = Tr("Immédiat n’attend pas l’écran : quelques millisecondes de moins, mais l’image peut se "
-                                 "couper en deux dans les mouvements rapides.");
+        append("Affichage des images", &PlaybackPreferences::picture_display,
+               std::vector<PictureDisplay>(PictureDisplays.begin(), PictureDisplays.end()),
+               {Tr("Rapide"), Tr("Immédiat"), Tr("Synchronisé")});
+        choices.back().note = Tr("Rapide place chaque image entre deux rafraîchissements de l’écran, sans l’attente de "
+                                 "macOS. Immédiat gagne encore quelques millisecondes, mais l’image peut se couper en "
+                                 "deux. Synchronisé : la façon de macOS, à essayer si l’image se coupe.");
     }
     for (auto row = choices.begin() + static_cast<std::ptrdiff_t>(tuned); row != choices.end(); ++row)
         row->group = Tr("Optimisation vidéo");

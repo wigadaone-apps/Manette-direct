@@ -349,7 +349,7 @@ int main()
     assert(changed.virtual_keyboard);
     assert(PlaybackChoices(rows_settings).size() + 3 == rows.size());
     // The Mac app's rows: the game in full screen in place of « Affichage »,
-    // the vibrations, the direct reading and the immediate display.
+    // the vibrations, the direct reading and the display of the pictures.
     {
         const auto mac = PlaybackChoices(rows_settings, true, true, true, false, true, false, false, false, true, false,
                                          false, false, true);
@@ -367,7 +367,11 @@ int main()
         find("Vibrations").apply(chosen, 0);
         find("Lecture de la manette").apply(chosen, 1);
         find("Affichage des images").apply(chosen, 1);
-        assert(!chosen.fullscreen && !chosen.rumble && chosen.direct_controller && chosen.immediate_display);
+        assert(!chosen.fullscreen && !chosen.rumble && chosen.direct_controller &&
+               chosen.picture_display == PictureDisplay::Immediate && find("Affichage des images").labels.size() == 3);
+        find("Affichage des images").apply(chosen, 2);
+        assert(chosen.picture_display == PictureDisplay::Synchronized && RegionPlace("eu-west-3") == Tr("Paris") &&
+               RegionPlace("ap-south-1") == "ap-south-1");
     }
 
     // Button names follow the controller in hand.

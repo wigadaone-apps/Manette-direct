@@ -21,6 +21,11 @@ namespace lunaone::apple
 bool IsFullscreenShortcut(NSEvent* event);
 // Size in pixels and refresh rate of the screen, for the automatic video mode.
 void ReportDeviceDisplay(NSScreen* screen);
-// Refreshes a second, 60 when unknown.
-double RefreshRate(NSScreen* screen);
+// Refreshes a second, 60 when unknown; and whether the screen always keeps to it.
+struct ScreenRate
+{
+    double hertz = 60;
+    bool steady = true;
+};
+ScreenRate RefreshRate(NSScreen* screen);
 } // namespace lunaone::apple

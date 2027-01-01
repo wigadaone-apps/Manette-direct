@@ -25,13 +25,18 @@ int main()
     {
         const auto fresh = LoadPlaybackPreferences();
         assert(fresh.fullscreen && !fresh.virtual_keyboard && fresh.rumble && !fresh.direct_controller &&
-               !fresh.immediate_display);
+               fresh.picture_display == PictureDisplay::Timed);
         auto chosen = fresh;
         chosen.fullscreen = chosen.rumble = false;
-        chosen.direct_controller = chosen.immediate_display = true;
+        chosen.direct_controller = true;
+        chosen.picture_display = PictureDisplay::Synchronized;
         assert(SavePlaybackPreferences(chosen));
         const auto kept = LoadPlaybackPreferences();
-        assert(!kept.fullscreen && !kept.rumble && kept.direct_controller && kept.immediate_display);
+        assert(!kept.fullscreen && !kept.rumble && kept.direct_controller &&
+               kept.picture_display == PictureDisplay::Synchronized);
+        chosen.picture_display = PictureDisplay::Immediate;
+        assert(SavePlaybackPreferences(chosen) &&
+               LoadPlaybackPreferences().picture_display == PictureDisplay::Immediate);
         chosen = fresh;
         assert(SavePlaybackPreferences(chosen));
     }
@@ -263,7 +268,7 @@ int main()
         assert(older.keyboard_size == 60 && older.ui_gpu && older.artwork_cache_mb == 0 &&
                older.video_engine == VideoEngine::Automatic);
         // The Mac app's own choices, as on a new installation.
-        assert(older.rumble && !older.direct_controller && !older.immediate_display);
+        assert(older.rumble && !older.direct_controller && older.picture_display == PictureDisplay::Timed);
     }
     // A file from V1.8 (nothing after the Select combinations): the face
     // buttons as the stick off, the rest kept.

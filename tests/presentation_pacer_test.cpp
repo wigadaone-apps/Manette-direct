@@ -51,15 +51,17 @@ Result Measure(const std::vector<std::pair<double, double>>& shown, const Screen
 }
 
 // The usual way: two surfaces, each picture drawn as it comes, the thread
-// blocked while both are taken.
+// blocked while both are taken. Three where the system keeps each picture for
+// more than a refresh: with two, half of them would be missing.
 Result AsTheyCome(const std::vector<double>& arrivals, const Screen& screen)
 {
     std::vector<std::pair<double, double>> shown;
+    const std::size_t others = screen.lead > screen.period ? 2 : 1;
     double free = 0;
     for (std::size_t next = 0; next < arrivals.size(); ++next)
     {
         double start = std::max(arrivals[next], free);
-        if (shown.size() >= 2) start = std::max(start, shown.back().second);
+        if (shown.size() > others) start = std::max(start, shown[shown.size() - others].second);
         while (next + 1 < arrivals.size() && arrivals[next + 1] <= start) ++next;
         free = start + 1;
         double at = screen.Refresh(free + screen.lead);
@@ -133,7 +135,7 @@ std::vector<double> Network(unsigned seed, double late_share)
 
 int main()
 {
-    // The rules, on a screen of 16 ms.
+    // The rules, on a screen of 16 ms that shows a picture 5 ms after it was drawn.
     {
         PresentationPacer pacer(16ms);
         const auto start = At(0);
@@ -143,58 +145,45 @@ int main()
             assert(!pacer.Known(start + i * 2ms) && pacer.PictureReady(start + i * 2ms).draw);
             pacer.Drawn(start + i * 2ms);
         }
-        const auto zero = start + 100ms;
-        pacer.PictureReady(zero - 10ms);
-        assert(!pacer.Shown(pacer.Drawn(zero - 10ms), zero, zero + 1ms).draw && pacer.Known(zero + 1ms));
-        // Two close together: both are drawn, the second waits for its refresh.
-        assert(pacer.PictureReady(zero + 2ms).draw);
-        pacer.Drawn(zero + 2ms);
-        assert(pacer.PictureReady(zero + 6ms).draw);
-        pacer.Drawn(zero + 6ms);
-        // Each of the next ones waits behind another: for a tenth of a second,
-        // all are drawn…
-        int i = 1;
-        for (; pacer.PictureReady(zero + 6ms + i * 16ms).draw; ++i)
+        // One picture a refresh, each in time: what the screen needs is learned.
+        const auto zero = start + 160ms;
+        for (int i = 0; i < 10; ++i)
+        {
+            const auto refresh = zero + i * 16ms;
+            assert(pacer.PictureReady(refresh - 5ms).draw);
+            assert(!pacer.Shown(pacer.Drawn(refresh - 5ms), refresh, refresh + 1ms).draw && pacer.Known(refresh + 1ms));
+        }
+        assert(pacer.Most() == 5ms && pacer.Least() == 0ms);
+        // Two close together: both are drawn, the second waits for its refresh,
+        // and each of the next ones behind another. For a tenth of a second…
+        auto refresh = zero + 160ms;
+        assert(pacer.PictureReady(refresh - 8ms).draw);
+        auto before = pacer.Drawn(refresh - 8ms);
+        int i = 0;
+        for (; pacer.PictureReady(refresh - 6ms).draw; ++i, refresh += 16ms)
         {
             assert(i < 12);
-            pacer.Drawn(zero + 6ms + i * 16ms);
+            const auto number = pacer.Drawn(refresh - 6ms);
+            assert(!pacer.Shown(before, refresh, refresh + 1ms).draw);
+            before = number;
         }
         assert(i >= 6);
         // … then one is held, and the next takes its place: on time again.
-        const auto held = zero + 6ms + i * 16ms;
-        assert(!pacer.Timer(held + 1ms).draw);
-        assert(pacer.PictureReady(held + 16ms).draw);
-        pacer.Drawn(held + 16ms);
-        assert(!pacer.Timer(held + 30ms).draw);
-        for (int after = 2; after < 40; ++after)
+        assert(!pacer.Timer(refresh - 1ms).draw);
+        assert(!pacer.Shown(before, refresh, refresh + 1ms).draw);
+        for (refresh += 16ms; i < 60; ++i, refresh += 16ms)
         {
-            assert(pacer.PictureReady(held + after * 16ms).draw);
-            const auto number = pacer.Drawn(held + after * 16ms);
-            assert(!pacer.Shown(number, held + after * 16ms + 10ms, held + after * 16ms + 11ms).draw);
+            assert(pacer.PictureReady(refresh - 6ms).draw);
+            assert(!pacer.Shown(pacer.Drawn(refresh - 6ms), refresh, refresh + 1ms).draw);
         }
-    }
-    // None comes to take its place: the held one is drawn at the last moment.
-    {
-        PresentationPacer pacer(16ms);
-        const auto zero = At(100);
-        pacer.Shown(pacer.Drawn(zero - 10ms), zero, zero);
-        for (int i = 0; i < 3; ++i)
-        {
-            // Three at once: the third would be two refreshes late.
-            const auto step = pacer.PictureReady(zero + 1ms);
-            assert(step.draw == (i < 2));
-            if (step.draw) { pacer.Drawn(zero + 1ms); continue; }
-            // The two before land at 16 and 32 ms, this one at 48.
-            assert(step.wake && *step.wake == zero + 48ms - pacer.Lead() - 1ms);
-            assert(!pacer.Timer(*step.wake - 1ms).draw && pacer.Timer(*step.wake).draw);
-        }
-        // Immediate display: every picture, whatever the screen does.
-        pacer.SetImmediate(true);
-        for (int i = 0; i < 9; ++i)
-        {
-            assert(pacer.PictureReady(zero + 50ms).draw);
-            pacer.Drawn(zero + 50ms);
-        }
+        // None comes to take its place: the held one is drawn all the same.
+        assert(pacer.PictureReady(refresh - 7ms).draw);
+        pacer.Drawn(refresh - 7ms);
+        assert(pacer.PictureReady(refresh - 7ms).draw);
+        pacer.Drawn(refresh - 7ms);
+        const auto step = pacer.PictureReady(refresh - 7ms);
+        assert(!step.draw && step.wake && *step.wake == refresh + 17ms);
+        assert(!pacer.Timer(*step.wake - 1ms).draw && pacer.Timer(*step.wake).draw);
     }
 
     // The screens: quick or slow to take a picture and to say so, and one whose
@@ -204,7 +193,7 @@ int main()
         Result before, after;
         int runs = 0;
         for (const double period : {1000.0 / 60, 16.69})
-            for (const double lead : {2.0, 6.0, 9.0})
+            for (const double lead : {2.0, 6.0, 9.0, 20.7})
                 for (const double notice : {1.0, 9.0, 20.0})
                 {
                     Result usual, paced;
@@ -219,6 +208,9 @@ int main()
                             paced.delay += two.delay, paced.repeats += two.repeats;
                         }
                     // On every screen: sooner, and as good as smooth.
+                    if (paced.delay >= usual.delay || paced.repeats / phases >= 4)
+                        std::printf("écran %.2f ms, avance %.1f, avis %.1f : %.1f ms au lieu de %.1f, répétées %.1f %%\n", period, lead,
+                                    notice, paced.delay / phases, usual.delay / phases, paced.repeats / phases);
                     assert(paced.delay < usual.delay);
                     assert(paced.repeats / phases < 4);
                     before.delay += usual.delay / phases, before.repeats += usual.repeats / phases;

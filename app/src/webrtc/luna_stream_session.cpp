@@ -906,6 +906,12 @@ std::string LunaStreamSession::Error() const
     return error_;
 }
 
+std::string LunaStreamSession::Region() const
+{
+    std::lock_guard lock(mutex_);
+    return region_;
+}
+
 bool LunaStreamSession::Wait(std::chrono::milliseconds delay) const
 {
     const auto until = Clock::now() + delay;
@@ -1066,6 +1072,10 @@ void LunaStreamSession::Stream(Connection& connection)
     // The ceiling comes down while the player's decoder falls behind.
     video::DecoderPressure decoder_pressure(display_.max_bitrate);
     LogRuntimeEvent("luna", "stream_transport", "region=" + job.region + " routing=" + job.routing);
+    {
+        std::lock_guard lock(mutex_);
+        region_ = job.region;
+    }
     Report("Connecting to Luna over WebRTC in " + job.region);
 
     input::LunaInputEncoder encoder;

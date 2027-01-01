@@ -128,6 +128,8 @@ class LunaStreamSession
     // The keyboard's hint names the buttons as this controller shows them.
     void SetControllerFamily(input::ControllerFamily family) { family_.store(static_cast<int>(family)); }
     Counters Stats() const;
+    // The region of the server that runs the game ("eu-west-3"); empty until known.
+    std::string Region() const;
     bool Finished() const { return finished_.load(); }
     std::string Error() const;
 
@@ -167,6 +169,7 @@ class LunaStreamSession
     std::atomic<bool> finished_ {false};
     mutable std::mutex mutex_;
     std::string error_;
+    std::string region_;
     std::string pending_job_id_;
     std::string session_id_;
     input::GamepadState gamepad_;

@@ -4,44 +4,62 @@
 
 #include "metal_video_renderer.hpp"
 #include "video_decoder.hpp"
+#include "core/playback_preferences.hpp"
 
 #include <chrono>
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 
 namespace lunaone::apple
 {
-// Puts the decoded pictures on the screen, from a thread of its own that
-// nothing else holds up: neither the interface, nor the network, nor the
-// controller. stream/presentation_pacer.hpp decides when each one is drawn.
+// Puts the decoded pictures on the screen, from threads of its own that nothing
+// else holds up: neither the interface, nor the network, nor the controller.
+//
+// At its own time by default (stream/picture_schedule.hpp): each picture is drawn
+// as it comes, then handed over so that it lands between two refreshes of the
+// screen, without the refresh macOS keeps it otherwise. The first two seconds go
+// with macOS's own timing, while the screen's is learned; the rest too, on a
+// screen that does not suit.
 class PicturePresenter
 {
   public:
     using Clock = std::chrono::steady_clock;
     struct Stats
     {
-        // Pictures handed to the screen.
-        std::uint64_t shown = 0;
+        // Pictures decoded, and handed to the screen.
+        std::uint64_t decoded = 0, shown = 0;
         // The size of the last one, as Luna sent it.
         int width = 0, height = 0;
         // From a picture's last packet to the screen, on average over the last
-        // ones, in microseconds; -1 before the first.
-        int delay_us = -1;
+        // ones, and the part of it that decoding takes, in microseconds; -1
+        // before the first.
+        int delay_us = -1, decode_us = -1;
         // The longest time between two pictures.
         std::chrono::milliseconds longest_gap {};
-        // Pictures decoded and never shown: a newer one came first.
-        std::uint64_t skipped = 0;
+        // The pictures go at their own time.
+        bool timed = false;
+        // Then: the system still puts them on refreshes itself; the time from the
+        // hand-over to the screen; the share that landed where a cut can show.
+        bool composed = false;
+        int flight_us = -1;
+        double stray = 0;
+        // How long after its moment a picture was handed over, on average and at
+        // the most, in microseconds.
+        int late_us = -1, latest_us = -1;
     };
 
     // `first` is called once, on the presenter's thread, with the first picture.
-    PicturePresenter(std::unique_ptr<MetalVideoRenderer> renderer, bool immediate, std::function<void()> first);
+    PicturePresenter(std::unique_ptr<MetalVideoRenderer> renderer, lunanx::PictureDisplay display, std::function<void()> first);
     // Returns once nothing of it runs any more.
     ~PicturePresenter();
     PicturePresenter(const PicturePresenter&) = delete;
     PicturePresenter& operator=(const PicturePresenter&) = delete;
 
     CALayer* Layer() const;
+    // Main thread: 0 when the pictures go straight to the screen.
+    std::optional<int> Composition() const;
     // Where the pictures come from: given before the first one, and until Stop().
     void Follow(VideoDecoder& decoder);
     void Stop();
@@ -49,7 +67,11 @@ class PicturePresenter
     void PictureReady();
     // The view changed size, in pixels, or screen.
     void SetSize(CGSize pixels);
-    void SetRefreshRate(double hertz);
+    // `steady`: the screen always keeps to that rate.
+    void SetRefreshRate(double hertz, bool steady);
+    // The screen's own beat, from a display link (CACurrentMediaTime's clock).
+    void Refreshed(CFTimeInterval at);
+    void SetNote(std::optional<MetalVideoRenderer::Note> note);
     Stats GetStats() const;
 
   private:
