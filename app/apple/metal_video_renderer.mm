@@ -232,9 +232,7 @@ std::unique_ptr<MetalVideoRenderer> MetalVideoRenderer::Create(Filter filter, bo
         layer.framebufferOnly = YES;
         layer.opaque = YES;
         layer.backgroundColor = CGColorGetConstantColor(kCGColorBlack);
-        // One on the screen, one on its way, one to draw on without waiting. The
-        // pacer (stream/presentation_pacer.hpp) keeps pictures from queuing.
-        layer.maximumDrawableCount = 3;
+        layer.maximumDrawableCount = 2;
         // The shader writes BT.709-encoded values; let the system match them
         // to the display as AVFoundation does for video.
         if (const auto space = CGColorSpaceCreateWithName(kCGColorSpaceITUR_709))
@@ -262,6 +260,8 @@ void MetalVideoRenderer::SetSize(CGSize pixels)
     const CGSize size = CGSizeMake(std::round(pixels.width), std::round(pixels.height));
     if (size.width >= 1 && size.height >= 1) state_->size = size;
 }
+
+void MetalVideoRenderer::SetSurfaces(int count) { state_->layer.maximumDrawableCount = std::clamp(count, 2, 3); }
 
 bool MetalVideoRenderer::Render(const std::function<CVPixelBufferRef()>& take,
                                 std::function<void(CFTimeInterval at)> shown)

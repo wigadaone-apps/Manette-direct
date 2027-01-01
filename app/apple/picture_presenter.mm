@@ -26,6 +26,8 @@ struct PicturePresenter::State : std::enable_shared_from_this<PicturePresenter::
     std::function<void()> first;
     std::uint64_t taken = 0;
     Clock::time_point last_drawn {};
+    // The screen said when it showed a picture.
+    bool told = false;
 
     mutable std::mutex mutex;
     Stats stats;
@@ -47,23 +49,30 @@ struct PicturePresenter::State : std::enable_shared_from_this<PicturePresenter::
     {
         if (!decoder) return;
         const std::weak_ptr<State> weak = weak_from_this();
-        // The picture's own date: the handler runs once it is on the screen.
-        const auto received = std::make_shared<Clock::time_point>();
-        const auto shown = [weak, received](CFTimeInterval at) {
+        // The picture's own date and number, set below: the handler runs once it
+        // is on the screen, then waits for its turn on the queue.
+        struct Sent
+        {
+            Clock::time_point received;
+            std::uint64_t number = 0;
+        };
+        const auto sent = std::make_shared<Sent>();
+        const auto shown = [weak, sent](CFTimeInterval at) {
             const auto now = Clock::now();
             // The screen's clock stops when the Mac sleeps: only the distance counts.
             const auto ago = std::chrono::duration_cast<Clock::duration>(
                 std::chrono::duration<double>(std::max(0.0, CACurrentMediaTime() - at)));
             const auto state = weak.lock();
             if (!state) return;
-            const auto date = *received;
-            dispatch_async(state->queue, ^{ state->Shown(at > 0 ? now - ago : now, at > 0, date); });
+            // A picture that never showed, or a screen that does not say.
+            if (at <= 0) return;
+            dispatch_async(state->queue, ^{ state->Shown(sent->number, now - ago, sent->received); });
         };
         // Read while the picture is surely still there.
         int width = 0, height = 0;
         const auto take = [&] {
             const auto picture = decoder->TakeFrame();
-            *received = picture.received;
+            sent->received = picture.received;
             if (picture.image)
             {
                 width = static_cast<int>(CVPixelBufferGetWidth(picture.image));
@@ -73,7 +82,7 @@ struct PicturePresenter::State : std::enable_shared_from_this<PicturePresenter::
         };
         if (!renderer->Render(take, shown)) return;
         const auto now = Clock::now();
-        pacer.Drawn(now);
+        sent->number = pacer.Drawn(now);
         ++taken;
         {
             std::lock_guard lock(mutex);
@@ -89,16 +98,20 @@ struct PicturePresenter::State : std::enable_shared_from_this<PicturePresenter::
         if (first) std::exchange(first, {})();
     }
 
-    void Shown(Clock::time_point at, bool seen, Clock::time_point received)
+    void Shown(std::uint64_t number, Clock::time_point at, Clock::time_point received)
     {
-        if (seen)
+        if (!decoder) return;
         {
             const double delay = std::chrono::duration<double, std::milli>(at - received).count();
             std::lock_guard lock(mutex);
             delay_ms = delay_ms < 0 ? delay : delay_ms + (delay - delay_ms) / 30;
             stats.delay_us = static_cast<int>(delay_ms * 1000);
         }
-        Obey(pacer.Shown(at, Clock::now()));
+        // The pacer keeps the pictures from queuing from now on: a third surface
+        // spares the wait for a free one.
+        if (!told) renderer->SetSurfaces(3);
+        told = true;
+        Obey(pacer.Shown(number, at, Clock::now()));
     }
 };
 

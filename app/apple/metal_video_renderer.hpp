@@ -40,6 +40,9 @@ class MetalVideoRenderer
     // All below on one thread, which need not be the interface's.
     // The size to draw at, in the screen's own pixels.
     void SetSize(CGSize pixels);
+    // Two at first: what waits for the screen is one picture at most. Three when
+    // the caller sees to that itself.
+    void SetSurfaces(int count);
     // Draws a picture aspect-fit and hands it to the screen for its next
     // refresh. Waits for a surface to draw on first, and only then asks `take`
     // for the picture (retained, or none): the newest one, not the one there
