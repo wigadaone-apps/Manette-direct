@@ -100,9 +100,14 @@ class PictureSchedule
     void Drew(Duration time)
     {
         using namespace std::chrono_literals;
-        time = std::clamp<Duration>(time, 500us, 14ms);
-        // Up at once, down slowly: one slow picture in a while is not a surprise.
-        drawing_ = time > drawing_ ? drawing_ + (time - drawing_) / 2 : drawing_ - (drawing_ - time) / 50;
+        draws_.push_back(std::clamp<Duration>(time, 300us, 14ms));
+        if (draws_.size() > 90) draws_.pop_front();
+        // Enough for nine in ten: holding every picture longer for the sake of the
+        // slowest few would cost more than they do.
+        std::vector<Duration> sorted(draws_.begin(), draws_.end());
+        const auto most = sorted.begin() + static_cast<std::ptrdiff_t>(sorted.size() * 9 / 10);
+        std::ranges::nth_element(sorted, most);
+        drawing_ = *most + 200us;
     }
 
     // Picture `number` was handed over at `handed`; the screen shows it since `at`.
@@ -248,8 +253,10 @@ class PictureSchedule
     std::deque<Sample> samples_;
     int lates_ = 0, outs_ = 0;
     Way way_ = Way::Direct;
-    // From the hand-over to the screen; from the arrival to the hand-over at the soonest.
+    // From the hand-over to the screen; from the arrival to the hand-over at the
+    // soonest, and how long the last ones took to draw.
     Duration flight_ = kFirstFlight, drawing_ = std::chrono::milliseconds(3);
+    std::deque<Duration> draws_;
     // The share of pictures that landed out of the hidden zone, lately.
     double stray_ = 0;
     std::uint64_t showed_ = 0;

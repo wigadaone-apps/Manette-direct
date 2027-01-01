@@ -12,15 +12,20 @@ namespace lunaone::apple
 {
 namespace
 {
-NSAttributedString* Written(const std::vector<std::string>& lines, NSString* between, double size)
+// The lines, on `rows` rows: the last ones each on its own, the first ones
+// together.
+NSAttributedString* Written(const std::vector<std::string>& lines, std::size_t rows, double size)
 {
-    NSMutableArray<NSString*>* parts = [NSMutableArray array];
-    for (const auto& line : lines)
-        if (!line.empty()) [parts addObject:[NSString stringWithUTF8String:line.c_str()] ?: @""];
+    auto text = [NSMutableString string];
+    for (std::size_t i = 0; i < lines.size(); ++i)
+    {
+        if (i) [text appendString:i + rows > lines.size() ? @"\n" : @"     "];
+        [text appendString:[NSString stringWithUTF8String:lines[i].c_str()] ?: @""];
+    }
     auto paragraph = [NSMutableParagraphStyle new];
     paragraph.alignment = NSTextAlignmentRight;
     paragraph.minimumLineHeight = paragraph.maximumLineHeight = std::ceil(size * 1.4);
-    return [[NSAttributedString alloc] initWithString:[parts componentsJoinedByString:between]
+    return [[NSAttributedString alloc] initWithString:text
         attributes:@{NSFontAttributeName : [NSFont monospacedDigitSystemFontOfSize:size weight:NSFontWeightMedium],
                      NSForegroundColorAttributeName : [NSColor colorWithSRGBRed:.93 green:.95 blue:1 alpha:1],
                      NSParagraphStyleAttributeName : paragraph}];
@@ -37,30 +42,37 @@ MetalVideoRenderer::Note MeasuresNote(const std::vector<std::string>& lines, CGS
         const double bar = fit > 0 ? std::floor((view.height - std::round(height * fit)) / 2) : 0;
         const double margin = 16 * scale;
 
-        // One line in the bar, as large as the bar and the screen allow.
-        double size = std::clamp(bar * .42, 10 * scale, 14 * scale);
         const double room = view.width - 2 * margin;
-        auto text = Written(lines, @"     ", size);
-        NSSize needed = [text size];
-        if (needed.width > room)
-        {
-            size = std::floor(size * room / needed.width * 2) / 2;
-            text = Written(lines, @"     ", size);
-            needed = [text size];
-        }
-        const bool one_line = size >= 9.5 * scale && needed.width <= room && needed.height <= bar;
+
+        // In the bar, on as few rows as stay easy to read.
+        NSAttributedString* text = nil;
+        NSSize needed {};
         double edge = 0;
-        if (!one_line)
+        for (std::size_t rows = 1; rows <= lines.size() && !text; ++rows)
         {
-            text = Written(lines, @"\n", 13 * scale);
-            needed = [text size];
+            double size = std::min(14 * scale, bar * .92 / (1.4 * static_cast<double>(rows)));
+            if (size < 10 * scale) break;
+            auto candidate = Written(lines, rows, size);
+            if (const double width_needed = candidate.size.width; width_needed > room)
+            {
+                size = std::floor(size * room / width_needed * 2) / 2;
+                candidate = Written(lines, rows, size);
+            }
+            if (size < 10 * scale || candidate.size.width > room || candidate.size.height > bar) continue;
+            text = candidate;
+            needed = candidate.size;
+        }
+        // Over the picture, a dark card keeps it readable.
+        const bool over = !text;
+        if (over)
+        {
+            text = Written(lines, lines.size(), 13 * scale);
+            needed = text.size;
             edge = 11 * scale;
         }
         note.width = static_cast<int>(std::ceil(needed.width + 2 * edge));
         note.height = static_cast<int>(std::ceil(needed.height + 1.5 * edge));
         if (note.width > view.width || note.height > view.height) return {};
-        // Over the picture, a dark card keeps it readable.
-        const bool over = note.height > bar;
         note.x = static_cast<int>(view.width - margin) - note.width;
         note.y = static_cast<int>(over ? std::max(bar, margin) : std::floor((bar - note.height) / 2));
         note.pixels.assign(static_cast<std::size_t>(note.width) * note.height * 4, 0);

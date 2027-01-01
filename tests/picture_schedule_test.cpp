@@ -38,6 +38,8 @@ struct Screen
     double lead = 0, from = 0, to = 1e9;
     // A system that says the refresh, whenever the picture really showed.
     bool blind = false;
+    // To draw a picture, how much it wavers, and how often it takes much longer.
+    double draw = 1.1, draw_waver = .3, draw_slow = .01;
     double Refresh(double ms) const { return phase + std::ceil((ms - phase) / period - 1e-9) * period; }
     double Nearest(double ms) const { return phase + std::round((ms - phase) / period) * period; }
 };
@@ -120,7 +122,8 @@ Result Play(const Screen& screen, const std::vector<double>& arrivals, unsigned 
             assert(waiting.Size() <= 2);
             const auto plan = schedule.Add(clock, At(now));
             // The processor then the GPU.
-            busy = std::max(now, busy) + 1.1 + std::abs(unit(random)) * .3 + (chance(random) < .01 ? 3 : 0);
+            busy = std::max(now, busy) + screen.draw + std::abs(unit(random)) * screen.draw_waver +
+                   (chance(random) < screen.draw_slow ? 3 + chance(random) * 6 : 0);
             schedule.Drew(std::chrono::duration_cast<Clock::duration>(Ms(busy - now)));
             waiting.Add(plan.number, plan.at, clock.Period(), {event.value, busy});
             look(now);
@@ -275,6 +278,12 @@ int main()
     const auto quicker = Mean(quick, .02, 2);
     Print("Un écran plus rapide :", quicker);
     assert(quicker.delay < 16 && quicker.cut < 2.5 && quicker.fit && !quicker.composed);
+    // A Mac busy with something else.
+    auto laden = whole;
+    laden.draw = 5, laden.draw_waver = 1.5, laden.draw_slow = .05;
+    const auto busy = Mean(laden, .02, 2);
+    Print("Un Mac très occupé :", busy);
+    assert(busy.delay < 23 && busy.cut < 4 && busy.repeats < 6 && busy.fit && !busy.composed);
     // In a window, where the system keeps its hand, for less or more than a refresh.
     for (const double lead : {4.0, 7.0, 12.0, 18.0})
     {
