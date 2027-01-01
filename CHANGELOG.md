@@ -5,7 +5,7 @@
 - L'image arrive plus vite à l'écran, sans se couper.
 - Plus d'images sautées quand le réseau suit.
 - « Affichage des images » a trois choix : Rapide, Immédiat et Synchronisé.
-- Les mesures disent dans quelle ville est le serveur et de quoi est fait le délai de l'image. Elles s'écrivent dans la bande noire au-dessus du jeu.
+- Les mesures s'écrivent dans la bande noire au-dessus du jeu. Elles donnent aussi la ville du serveur, le signal Wi-Fi et le détail du délai de l'image.
 - « Région du serveur » montre les villes au lieu des codes.
 
 ## 2.0.1 (1er janvier 2027)
