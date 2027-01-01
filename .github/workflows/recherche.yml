@@ -6,30 +6,13 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
-      - name: Manette virtuelle
+      - name: Manettes connues de macOS
+        run: python3 chercher.py
+      - name: Manette virtuelle sans droit, en administrateur
         run: |
           clang -fobjc-arc -framework Foundation -framework AppKit -framework GameController -framework IOKit virtuelle.m -o virtuelle
-          codesign --force --sign - --entitlements droits.plist virtuelle
-          ./virtuelle & p=$!; sleep 25; kill $p 2>/dev/null || true; wait $p || echo "fin: $?"
-      - name: Manettes connues de macOS
-        if: always()
-        run: |
-          base=$(ls -d /System/Library/AssetsV2/PreinstalledAssetsV2/RequiredByOs/com_apple_MobileAsset_GameController_DB1/*.asset/AssetData)
-          for d in /System/Library/AssetsV2/com_apple_MobileAsset_GameController*; do echo "$d"; ls "$d" 2>/dev/null | head; done
-          find "$base" | wc -l
-          find "$base" | sed "s|$base||" | head -40
-          find "$base" -type f -size -2000k | sed 's/.*\.//' | sort | uniq -c | sort -rn | head
-          echo "--- 2dc8"
-          mkdir -p copie
-          cp -R "$base" copie/ && chmod -R u+w copie
-          find copie -name "*.plist" -exec plutil -convert xml1 {} \; 2>/dev/null
-          grep -rlE "11720|2dc8|2DC8" copie | head -60
-          grep -rhoE ".{0,120}(2dc8|2DC8).{0,300}" copie | head -40
-          tar czf copie.tgz copie
-          ls -la copie.tgz
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: manettes
-          path: copie.tgz
-          retention-days: 1
+          codesign --force --sign - virtuelle
+          ./virtuelle & p=$!; sleep 8; kill $p 2>/dev/null || true; wait $p || echo "fin: $?"
+          echo "--- administrateur"
+          sudo ./virtuelle & p=$!; sleep 25; sudo pkill -x virtuelle || true; wait $p || echo "fin: $?"
+          log show --last 1m --predicate 'eventMessage CONTAINS[c] "virtuelle" OR eventMessage CONTAINS[c] "HIDUserDevice"' 2>/dev/null | tail -20 | cut -c1-300 || true
