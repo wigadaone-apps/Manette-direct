@@ -35,6 +35,7 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <vector>
 
 // Runs a block when a button is clicked.
 @interface LunaButtonAction : NSObject
