@@ -78,6 +78,29 @@ jobs:
           ditto -c -k --norsrc --keepParent "build/Manette Directe.app" "livraison/Manette-Directe-$VERSION-macOS.zip"
           (cd livraison && shasum -a 256 *.zip > SHA256SUMS.txt && cat SHA256SUMS.txt && ls -la)
 
+      # Comme chez quelqu'un qui vient de télécharger le fichier : l'appli propose
+      # de s'installer dans Applications, s'y copie et se relance de là.
+      - name: La première ouverture
+        run: |
+          set -euo pipefail
+          cible="/Applications/Manette Directe.app"
+          rm -rf "$cible" "$HOME/Downloads/Manette Directe.app"
+          ditto -x -k "livraison/Manette-Directe-$VERSION-macOS.zip" "$HOME/Downloads"
+          open "$HOME/Downloads/Manette Directe.app" --args -AppleLocale fr_FR -AppleLanguages '(fr)'
+          sleep 5
+          screencapture -x apercus/installation.png
+          osascript -e 'tell application "System Events" to key code 36'
+          for _ in $(seq 20); do pgrep -f "^$cible/" > /dev/null && break; sleep 1; done
+          sleep 5
+          pgrep -lf "^$cible/"
+          codesign --verify --deep --strict "$cible"
+          screencapture -x apercus/installee.png
+          p=$(pgrep -f "^$cible/" | head -1)
+          avant=$(ps -o cputime= -p "$p"); sleep 10
+          echo "Au repos dans la bibliothèque, temps de processeur sur 10 s : $avant puis $(ps -o cputime= -p "$p")"
+          ps -o rss= -p "$p" | awk '{printf "Mémoire : %d Mo\n", $1 / 1024}'
+          kill "$p"
+
       - name: Publier
         id: publication
         if: github.ref == 'refs/heads/main'
