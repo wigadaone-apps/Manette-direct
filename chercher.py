@@ -3,13 +3,12 @@ base = glob.glob("/System/Library/AssetsV2/PreinstalledAssetsV2/RequiredByOs/com
 root = f"{base}/GameControllers-Custom.bundle"
 d = plistlib.load(open(root + "/Info.plist", "rb"))
 for o in d["Devices"]:
-    if o.get("IOPropertyMatch", {}).get("ProductID") == 0x202f:
-        print("ULTIMATE3", json.dumps(o, default=str))
-        for v in o.values():
-            if isinstance(v, str):
-                for f in glob.glob(root + "/**/" + v, recursive=True) + glob.glob(root + "/**/" + v + ".plist", recursive=True) + glob.glob(root + "/" + v + "/**", recursive=True):
-                    if os.path.isfile(f):
-                        t = json.dumps(plistlib.load(open(f, "rb")), default=str)
-                        print("FICHIER", f.replace(root, ""), len(t))
-                        for i in range(0, len(t), 3000): print("PLIST", t[i:i+3000])
-print(sorted(os.path.relpath(f, root) for f in glob.glob(root + "/Personalities/8BitDo/**/*.plist", recursive=True)))
+    if o.get("IOPropertyMatch", {}).get("VendorID") == 0x2dc8:
+        print("MANETTE", hex(o["IOPropertyMatch"]["ProductID"]), o["IOPropertyMatch"].get("VersionNumber"), o["Identifier"], o["Personalities"])
+for n in ("Ultimate3E/Default", "Ultimate3ModeForXbox/Default"):
+    t = plistlib.load(open(f"{root}/Personalities/8BitDo/{n}.plist", "rb"))
+    print("PERSO", n, list(t.keys()), {k: v for k, v in t.items() if not isinstance(v, (dict, list))})
+    m = t.get("Model", {})
+    for e in m.get("Driver", {}).get("Elements", []): print("ELEMENT", json.dumps(e, default=str)[:300])
+    for k, v in m.items():
+        if k != "Driver": print("MODELE", k, json.dumps(v, default=str)[:5000])

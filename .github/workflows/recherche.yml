@@ -8,3 +8,5 @@ jobs:
       - uses: actions/checkout@v5
       - name: Ultimate 3
         run: python3 chercher.py
+      - name: Gestionnaire
+        run: clang -fobjc-arc -framework Foundation -framework IOKit gestionnaire.m -o gestionnaire && ./gestionnaire
