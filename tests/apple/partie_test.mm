@@ -32,8 +32,8 @@ namespace
 using namespace std::chrono_literals;
 using Clock = std::chrono::steady_clock;
 
-// Colour bars, and a white square that goes round once a second: 1080p, limited
-// range, BT.709, as a game's stream.
+// Colour bars, a white square that goes round once a second and, below, noise
+// that no coder can shrink: as heavy as a busy game. Limited range, BT.709.
 CVPixelBufferRef Picture(int width, int height, double turn)
 {
     NSDictionary* attributes = @{(__bridge id)kCVPixelBufferIOSurfacePropertiesKey : @{}};
@@ -53,12 +53,18 @@ CVPixelBufferRef Picture(int width, int height, double turn)
     const int side = height / 6;
     const int left = static_cast<int>((width - side) * (.5 + .5 * std::sin(turn * 2 * M_PI)));
     const int top = static_cast<int>((height - side) * (.5 + .5 * std::cos(turn * 2 * M_PI)));
+    std::uint32_t noise = static_cast<std::uint32_t>(turn * 1000) * 2654435761u + 1;
     for (int y = 0; y < height; ++y)
         for (int x = 0; x < width; ++x)
         {
             const bool square = x >= left && x < left + side && y >= top && y < top + side;
             const auto* bar = bars[x * 8 / width];
             luma[y * luma_row + x] = square ? 235 : bar[0];
+            if (!square && y > height * 3 / 4)
+            {
+                noise ^= noise << 13, noise ^= noise >> 17, noise ^= noise << 5;
+                luma[y * luma_row + x] = static_cast<std::uint8_t>(40 + (noise >> 24) * 3 / 5);
+            }
             if (!(x & 1) && !(y & 1))
             {
                 chroma[y / 2 * chroma_row + x] = square ? 128 : bar[1];
@@ -281,6 +287,7 @@ int main(int count, char** arguments)
                 const auto now = Clock::now();
                 if (next == Clock::time_point {}) next = now;
                 if (now < next) return {};
+                // A network that is never quite regular.
                 next = std::max(next + 16'667us, now - 16ms);
                 filming = true;
                 return film[index++ % film.size()];

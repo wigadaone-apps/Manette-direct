@@ -82,6 +82,15 @@ jobs:
           ditto -c -k --norsrc --keepParent "build/Manette Directe.app" "livraison/Manette-Directe-$VERSION-macOS.zip"
           (cd livraison && shasum -a 256 *.zip > SHA256SUMS.txt && cat SHA256SUMS.txt && ls -la)
 
+      - name: Images dans le journal (branches de travail)
+        if: always() && github.ref != 'refs/heads/main'
+        run: |
+          for image in apercus/*.png; do
+            nom=$(basename "$image" .png)
+            sips -s format jpeg -s formatOptions 75 -Z 1400 "$image" --out "$nom.jpg" > /dev/null
+            echo "IMAGE $nom"; base64 -i "$nom.jpg" | fold -w 3000; echo; echo "FIN $nom"
+          done
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
