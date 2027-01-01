@@ -8,6 +8,7 @@
 #include "input/keyboard_gamepad.hpp"
 #include "input/luna_input_encoder.hpp"
 #include "input/menu_pair_filter.hpp"
+#include "input/report_rhythm.hpp"
 #include "input/select_combos.hpp"
 #include "core/i18n.hpp"
 #include "core/playback_preferences.hpp"
@@ -63,8 +64,14 @@ class LunaStreamSession
         int input_delay_max_us;
         // The usual round trip to the server: the median of the last ones.
         int transport_rtt_usual_ms;
-        // How late one picture in twenty arrives (stream/arrival_meter.hpp).
+        // How late one picture in twenty arrives, how long the packets of one take
+        // to arrive, and at what pace (stream/arrival_meter.hpp).
         int arrival_jolts_ms;
+        int arrival_spread_us;
+        int arrival_pace_kbps;
+        int transport_rtt_min_ms;
+        // How often the controller speaks (input/report_rhythm.hpp).
+        int input_rhythm_us;
     };
 
     LunaStreamSession(const luna::LunaClient& client, luna::Game game, Callbacks callbacks);
@@ -159,6 +166,7 @@ class LunaStreamSession
     std::atomic<bool> input_urgent_ {false};
     // When the controller last changed without having left yet (under mutex_).
     std::chrono::steady_clock::time_point input_changed_at_ {};
+    input::ReportRhythm input_rhythm_;
     std::atomic<std::uint64_t> input_delay_total_us_ {0}, input_delay_count_ {0};
     std::atomic<int> input_delay_max_us_ {-1};
 
@@ -266,7 +274,8 @@ class LunaStreamSession
     std::atomic<std::uint64_t> gamepad_reports_ {0};
     std::atomic<std::uint64_t> gamepad_changes_ {0};
     std::atomic<int> transport_rtt_ms_ {-1};
-    std::atomic<int> transport_rtt_p95_ms_ {-1}, transport_rtt_usual_ms_ {-1}, arrival_jolts_ms_ {-1};
+    std::atomic<int> transport_rtt_p95_ms_ {-1}, transport_rtt_usual_ms_ {-1}, transport_rtt_min_ms_ {-1};
+    std::atomic<int> arrival_jolts_ms_ {-1}, arrival_spread_us_ {-1}, arrival_pace_kbps_ {-1};
 };
 
 } // namespace lunanx

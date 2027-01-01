@@ -251,6 +251,7 @@ struct LunaStreamSession::Connection
         self.last_video = self.last_media;
         self.picture_lag.Add(self.last_media, packet->timestamp);
         self.arrivals.Add(self.last_media, packet->timestamp);
+        self.arrivals.Came(packet->size, std::chrono::microseconds(packet->spread_us));
         PeerVideoRtpStats stats{};
         if (peer_connection_get_video_rtp_stats(self.peer, &stats) == 0 &&
             stats.access_units_dropped > self.last_rtp_damage)
@@ -487,7 +488,13 @@ void LunaStreamSession::SetGamepad(const input::GamepadState& state)
     }
     UpdateGamepad();
     const bool changed = gamepad_ != before;
-    if (changed && input_changed_at_ == Clock::time_point {}) input_changed_at_ = Clock::now();
+    if (changed)
+    {
+        const auto now = Clock::now();
+        input_rhythm_.Add(now);
+        // Before the game listens, a press waits for it: not this app's delay.
+        if (input_changed_at_ == Clock::time_point {} && input_open_.load()) input_changed_at_ = now;
+    }
     // The first face-button presses, pressed and sent, show in the journal
     // that the A/B and X/Y options reach the game.
     constexpr auto face = input::kA | input::kB | input::kX | input::kY;
@@ -896,12 +903,18 @@ void LunaStreamSession::ReleaseKeyboardMouse()
 LunaStreamSession::Counters LunaStreamSession::Stats() const
 {
     const auto sent = input_delay_count_.load();
+    const auto rhythm = [this] {
+        std::lock_guard lock(mutex_);
+        const double usual = input_rhythm_.Usual();
+        return usual < 0 ? -1 : static_cast<int>(std::lround(usual * 1000));
+    }();
     return {received_bytes_.load(), video_units_.load(), video_units_dropped_.load(),
             video_rtp_packets_.load(), video_ssrc_mismatches_.load(), srtp_decrypt_failures_.load(),
             audio_packets_.load(), gamepad_reports_.load(),
             gamepad_changes_.load(), transport_rtt_ms_.load(), transport_rtt_p95_ms_.load(),
             sent ? static_cast<int>(input_delay_total_us_.load() / sent) : -1, input_delay_max_us_.load(),
-            transport_rtt_usual_ms_.load(), arrival_jolts_ms_.load()};
+            transport_rtt_usual_ms_.load(), arrival_jolts_ms_.load(), arrival_spread_us_.load(), arrival_pace_kbps_.load(),
+            transport_rtt_min_ms_.load(), rhythm};
 }
 
 std::string LunaStreamSession::Error() const
@@ -1304,8 +1317,11 @@ void LunaStreamSession::Stream(Connection& connection)
                     transport_rtt_ms_.store(stats.current_ms);
                     transport_rtt_p95_ms_.store(stats.p95_ms);
                     transport_rtt_usual_ms_.store(stats.usual_ms);
+                    transport_rtt_min_ms_.store(stats.min_ms);
                 }
                 arrival_jolts_ms_.store(static_cast<int>(std::lround(connection.arrivals.Jolts())));
+                arrival_spread_us_.store(static_cast<int>(std::lround(std::max(-1e-3, connection.arrivals.Spread()) * 1000)));
+                arrival_pace_kbps_.store(static_cast<int>(std::lround(std::max(-1e-3, connection.arrivals.Pace()) * 1000)));
             }
             if (now - last_quality >= 10s)
             {
@@ -1322,7 +1338,9 @@ void LunaStreamSession::Stream(Connection& connection)
                 if (peer_connection_get_video_rtp_stats(peer, &stats) == 0)
                     LogRuntimeEvent("luna", "stream_quality", "received_kbps=" + std::to_string(received_kbps) +
                         " received_fps=" + std::to_string(received_fps) + " jolts_ms=" +
-                        std::to_string(arrival_jolts_ms_.load()) + " picture_lag_ms=" +
+                        std::to_string(arrival_jolts_ms_.load()) + " spread_us=" +
+                        std::to_string(arrival_spread_us_.load()) + " pace_kbps=" +
+                        std::to_string(arrival_pace_kbps_.load()) + " picture_lag_ms=" +
                         std::to_string(lag_ms) + " picture_lag_peak_ms=" + std::to_string(lag_peak_ms) +
                         " received_kbps_limit=" +
                         std::to_string(stats.target_bitrate / 1000) + " video_loss_q8=" +

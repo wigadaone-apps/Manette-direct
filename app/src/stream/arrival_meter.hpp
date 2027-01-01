@@ -11,9 +11,10 @@
 
 namespace lunanx
 {
-// How regularly the pictures arrive. Each one carries the date it was made; what
-// the way adds to its usual time, for one picture in twenty, is what makes the
-// game jolt: on Wi-Fi, the radio that leaves for another channel.
+// How the pictures arrive. Each one carries the date it was made; what the way
+// adds to its usual time, for one picture in twenty, is what makes the game jolt:
+// on Wi-Fi, the radio that leaves for another channel. And each comes in several
+// packets, spread over the time the server or the line takes to let them through.
 class ArrivalMeter
 {
   public:
@@ -38,6 +39,21 @@ class ArrivalMeter
         if (ways_.size() > 300) ways_.pop_front();
     }
 
+    // A picture of that many bytes, its packets arrived over that time.
+    void Came(std::size_t bytes, std::chrono::microseconds spread)
+    {
+        const auto follow = [](double& mean, double value) { mean = mean < 0 ? value : mean + (value - mean) / 120; };
+        // The smallest ones come in a packet or two: they tell nothing of the pace.
+        if (bytes < 4000) return;
+        follow(spread_, std::chrono::duration<double, std::milli>(spread).count());
+        follow(bytes_, static_cast<double>(bytes));
+    }
+
+    // From a picture's first packet to its last, on average, in milliseconds; -1
+    // before the first. And the pace of the packets meanwhile, in megabits a second.
+    double Spread() const { return spread_; }
+    double Pace() const { return spread_ > .01 ? bytes_ * 8 / 1000 / spread_ : -1; }
+
     // In milliseconds; -1 before the first second.
     double Jolts() const
     {
@@ -54,5 +70,6 @@ class ArrivalMeter
     std::int64_t made_ = 0;
     // From the picture's date to its arrival, give or take the same constant.
     std::deque<double> ways_;
+    double spread_ = -1, bytes_ = -1;
 };
 } // namespace lunanx

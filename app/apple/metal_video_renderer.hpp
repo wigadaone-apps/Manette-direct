@@ -71,12 +71,17 @@ class MetalVideoRenderer
     // On at first: the system shows a picture at the start of a refresh. Off, as
     // soon as it is handed over, in the middle of one if need be.
     void SetDisplaySync(bool on);
-    void SetNote(std::optional<Note> note);
+    void SetNotes(const std::vector<Note>& notes);
+    // When a picture was given to the GPU, and when the GPU began and ended it.
+    struct Work
+    {
+        CFTimeInterval given, began, ended;
+    };
     // What happens to a picture, told from other threads.
     struct Told
     {
         // The GPU is done with it.
-        std::function<void(CFTimeInterval at)> drawn;
+        std::function<void(const Work& work)> drawn;
         // The screen shows it: the time it did, 0 when it never will.
         std::function<void(CFTimeInterval at)> shown;
     };

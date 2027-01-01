@@ -87,6 +87,8 @@ typedef struct PeerVideoPacket {
   uint32_t timestamp;
   uint32_t ssrc;
   uint8_t keyframe;
+  // From the picture's first packet to its last, in microseconds.
+  uint32_t spread_us;
 } PeerVideoPacket;
 
 typedef struct PeerVideoRtpStats {

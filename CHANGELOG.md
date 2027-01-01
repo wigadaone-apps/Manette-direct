@@ -2,8 +2,9 @@
 
 ## 2.0.3 (1er janvier 2027)
 
-- L'affichage « Rapide » fonctionne aussi sur les écrans qui ne disent pas quand ils montrent une image.
-- Les mesures séparent le Wi-Fi du reste du réseau et montrent les à-coups. Elles signalent aussi AirDrop et le mode économie d'énergie.
+- L'affichage « Rapide » reste actif sur les écrans un peu irréguliers et sur ceux qui ne disent pas quand ils montrent une image. Les coupures se voient moins.
+- Quand plusieurs images arrivent ensemble, la plus récente s'affiche tout de suite.
+- Les mesures séparent le Wi-Fi du reste du réseau. Elles montrent les à-coups, le rythme de la manette, AirDrop et le mode économie d'énergie, avec le détail sous l'image.
 
 ## 2.0.2 (1er janvier 2027)
 

@@ -95,14 +95,14 @@ void RouterTimer::Measure(bool on, const std::string& server)
     changed_.notify_all();
 }
 
-double RouterTimer::Usual() const
+RouterTimer::Trips RouterTimer::Last() const
 {
     std::lock_guard lock(mutex_);
     const auto known = std::min(count_, times_.size());
-    if (known == 0) return -1;
+    if (known == 0) return {};
     std::vector<double> sorted(times_.begin(), times_.begin() + static_cast<std::ptrdiff_t>(known));
     std::ranges::sort(sorted);
-    return sorted[known / 2];
+    return {sorted.front(), sorted[known / 2], sorted.back()};
 }
 
 void RouterTimer::Run()

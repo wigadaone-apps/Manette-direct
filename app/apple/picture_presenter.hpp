@@ -6,11 +6,13 @@
 #include "video_decoder.hpp"
 #include "core/playback_preferences.hpp"
 
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
+#include <vector>
 
 namespace lunaone::apple
 {
@@ -36,6 +38,8 @@ class PicturePresenter
         // ones, and the parts of it that decoding and drawing take, in
         // microseconds; -1 before the first.
         int delay_us = -1, decode_us = -1, draw_us = -1;
+        // Drawing in turn: to prepare it, to wait for the GPU, and the GPU's work.
+        int prepare_us = -1, wait_us = -1, gpu_us = -1;
         // The longest time between two pictures.
         std::chrono::milliseconds longest_gap {};
         // The pictures go at their own time.
@@ -46,6 +50,11 @@ class PicturePresenter
         bool composed = false, blind = false;
         int flight_us = -1;
         double stray = 0;
+        // Over the whole game: that time for one picture in ten, in two, and nine in
+        // ten; how many landed far before a refresh, a little before, on it, a little
+        // after, far after (stream/picture_schedule.hpp).
+        std::array<int, 3> flights_us {};
+        std::array<std::uint32_t, 5> lands {};
         // How long after its moment a picture was handed over, on average and at
         // the most, in microseconds; and those not drawn in time, kept for the
         // next refresh.
@@ -76,7 +85,7 @@ class PicturePresenter
     void SetRefreshRate(double hertz, bool steady);
     // The screen's own beat, from a display link (CACurrentMediaTime's clock).
     void Refreshed(CFTimeInterval at);
-    void SetNote(std::optional<MetalVideoRenderer::Note> note);
+    void SetNotes(std::vector<MetalVideoRenderer::Note> notes);
     Stats GetStats() const;
 
   private:

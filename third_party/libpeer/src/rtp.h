@@ -91,6 +91,7 @@ struct RtpDecoder {
   size_t au_offset;
   uint32_t au_timestamp;
   uint32_t au_ssrc;
+  int64_t au_began_us;
   uint8_t au_started;
   uint8_t au_has_vcl;
   uint8_t au_has_idr;

@@ -11,9 +11,11 @@ namespace lunaone::apple
 {
 // The measures, to draw in the picture: in the black bar above the game when it
 // can hold them, on one line, as on a Mac's own screen, or on several; otherwise
-// on a small card over the game, top right.
+// on a small card over the game, top right. The details go in the bar below it,
+// and nowhere else.
 //
 // `view`: what the picture fills, in pixels, `scale` of them for a point;
 // `width` x `height`: the game's own picture.
-MetalVideoRenderer::Note MeasuresNote(const std::vector<std::string>& lines, CGSize view, double scale, int width, int height);
+std::vector<MetalVideoRenderer::Note> MeasuresNotes(const std::vector<std::string>& lines, const std::vector<std::string>& details,
+                                                    CGSize view, double scale, int width, int height);
 } // namespace lunaone::apple

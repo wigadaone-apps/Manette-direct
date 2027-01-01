@@ -13,6 +13,7 @@
 #include <cstring>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace lunaone::apple
 {
@@ -176,8 +177,12 @@ struct MetalVideoRenderer::State
     id<MTLTexture> deblocked;
     // What is written over the picture, and where.
     id<MTLRenderPipelineState> note_pipeline;
-    id<MTLTexture> note;
-    MTLViewport note_place {};
+    struct Written
+    {
+        id<MTLTexture> pixels;
+        MTLViewport place;
+    };
+    std::vector<Written> notes;
     CAMetalLayer* layer;
     CVMetalTextureCacheRef cache = nullptr;
     Filter filter {};
@@ -307,23 +312,28 @@ void MetalVideoRenderer::SetDisplaySync(bool on)
     [CATransaction commit];
 }
 
-void MetalVideoRenderer::SetNote(std::optional<Note> note)
+void MetalVideoRenderer::SetNotes(const std::vector<Note>& notes)
 {
     auto& state = *state_;
-    state.note = nil;
-    if (!note || !state.note_pipeline || note->width <= 0 || note->height <= 0 ||
-        note->pixels.size() < static_cast<std::size_t>(note->width) * note->height * 4)
-        return;
-    auto description = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
-                                                                          width:static_cast<NSUInteger>(note->width)
-                                                                         height:static_cast<NSUInteger>(note->height)
-                                                                      mipmapped:NO];
-    description.usage = MTLTextureUsageShaderRead;
-    state.note = [state.device newTextureWithDescriptor:description];
-    [state.note replaceRegion:MTLRegionMake2D(0, 0, description.width, description.height) mipmapLevel:0
-                    withBytes:note->pixels.data() bytesPerRow:description.width * 4];
-    state.note_place = {static_cast<double>(note->x), static_cast<double>(note->y), static_cast<double>(note->width),
-                        static_cast<double>(note->height), 0, 1};
+    state.notes.clear();
+    if (!state.note_pipeline) return;
+    for (const auto& note : notes)
+    {
+        if (note.width <= 0 || note.height <= 0 ||
+            note.pixels.size() < static_cast<std::size_t>(note.width) * static_cast<std::size_t>(note.height) * 4)
+            continue;
+        auto description = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+                                                                              width:static_cast<NSUInteger>(note.width)
+                                                                             height:static_cast<NSUInteger>(note.height)
+                                                                          mipmapped:NO];
+        description.usage = MTLTextureUsageShaderRead;
+        id<MTLTexture> pixels = [state.device newTextureWithDescriptor:description];
+        if (!pixels) continue;
+        [pixels replaceRegion:MTLRegionMake2D(0, 0, description.width, description.height) mipmapLevel:0
+                    withBytes:note.pixels.data() bytesPerRow:description.width * 4];
+        state.notes.push_back({pixels, {static_cast<double>(note.x), static_cast<double>(note.y),
+                                        static_cast<double>(note.width), static_cast<double>(note.height), 0, 1}});
+    }
 }
 
 std::optional<DrawnPicture> MetalVideoRenderer::Render(const std::function<CVPixelBufferRef()>& take, bool present, Told told)
@@ -431,11 +441,11 @@ std::optional<DrawnPicture> MetalVideoRenderer::Render(const std::function<CVPix
         [encoder setFragmentTexture:CVMetalTextureGetTexture(chroma) atIndex:1];
         [encoder setFragmentBytes:&uniforms length:sizeof(uniforms) atIndex:0];
         [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
-        if (state.note)
+        for (const auto& note : state.notes)
         {
-            [encoder setViewport:state.note_place];
+            [encoder setViewport:note.place];
             [encoder setRenderPipelineState:state.note_pipeline];
-            [encoder setFragmentTexture:state.note atIndex:0];
+            [encoder setFragmentTexture:note.pixels atIndex:0];
             [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4];
         }
         [encoder endEncoding];
@@ -445,11 +455,12 @@ std::optional<DrawnPicture> MetalVideoRenderer::Render(const std::function<CVPix
 
         // The decoded surface must outlive the GPU work that samples it.
         CVPixelBufferRetain(image);
+        const CFTimeInterval given = CACurrentMediaTime();
         [commands addCompletedHandler:^(id<MTLCommandBuffer> done) {
             CFRelease(luma);
             CFRelease(chroma);
             CVPixelBufferRelease(image);
-            if (told.drawn) told.drawn(done.GPUEndTime);
+            if (told.drawn) told.drawn({given, done.GPUStartTime, done.GPUEndTime});
         }];
         [commands commit];
         return DrawnPicture {drawable, commands};

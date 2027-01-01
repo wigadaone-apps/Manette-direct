@@ -33,6 +33,7 @@
 #include <cstdio>
 #include <cstring>
 #include <memory>
+#include <numeric>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -261,6 +262,57 @@ std::string Decimal(double value)
     char text[32];
     std::snprintf(text, sizeof text, "%.1f", value);
     return WithComma(text);
+}
+
+// For whoever tunes the app, below the picture and in the journal: the same words
+// in every language, and times in milliseconds.
+//
+// Drawing: to prepare it, to wait for the GPU, the GPU's work. Then the way from
+// the hand-over to the screen for one picture in ten, one in two and nine in ten;
+// and how many landed far before a refresh, a little before, where no cut shows, a
+// little after, far after.
+std::string ScreenDetails(const PicturePresenter::Stats& pictures)
+{
+    const auto time = [](int microseconds) { return std::max(0, microseconds) / 1000.0; };
+    char text[240];
+    int size = std::snprintf(text, sizeof text, "draw %.1f + %.1f + %.1f", time(pictures.prepare_us), time(pictures.wait_us),
+                             time(pictures.gpu_us));
+    if (const double all = std::accumulate(pictures.lands.begin(), pictures.lands.end(), 0.); all > 0)
+    {
+        const auto& flights = pictures.flights_us;
+        const auto share = [&](std::size_t place) { return pictures.lands[place] * 100 / all; };
+        std::snprintf(text + size, sizeof text - static_cast<std::size_t>(size),
+                      " · present %.1f / %.1f / %.1f · edges %.0f / %.0f / %.0f / %.0f / %.0f %%", time(flights[0]),
+                      time(flights[1]), time(flights[2]), share(0), share(1), share(2), share(3), share(4));
+    }
+    return text;
+}
+
+// The round trip to the server at its shortest, as usual, and for the slowest in
+// twenty; the same to the router, the longest last. Then from a picture's first
+// packet to its last, and their pace; and how often the controller speaks.
+std::string NetworkDetails(const lunanx::LunaStreamSession::Counters& stats, const RouterTimer::Trips& router)
+{
+    std::string details = "rtt " + std::to_string(stats.transport_rtt_min_ms) + " / " +
+        std::to_string(stats.transport_rtt_usual_ms) + " / " + std::to_string(stats.transport_rtt_p95_ms);
+    char text[80];
+    if (router.usual >= 0)
+    {
+        std::snprintf(text, sizeof text, " · wifi %.1f / %.1f / %.1f", router.least, router.usual, router.most);
+        details += text;
+    }
+    if (stats.arrival_spread_us >= 0)
+    {
+        std::snprintf(text, sizeof text, " · frame %.1f at %.0f Mb/s", stats.arrival_spread_us / 1000.0,
+                      std::max(0, stats.arrival_pace_kbps) / 1000.0);
+        details += text;
+    }
+    if (stats.input_rhythm_us >= 0)
+    {
+        std::snprintf(text, sizeof text, " · pad %.1f", stats.input_rhythm_us / 1000.0);
+        details += text;
+    }
+    return details;
 }
 
 // In full screen, the window's own background lies behind the picture, out of
@@ -687,11 +739,15 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game, LunaW
                     lines.push_back(WithComma(overlay->Format(current_network->Detail(), SystemBatteryPercent(), pictures.height)));
                     if (NSProcessInfo.processInfo.lowPowerModeEnabled) lines.back() += ", " + lunanx::Tr("économie d’énergie");
                     // The way from the hand to the eye; the rest of it is the server's.
-                    auto way = lunanx::TrFormat("Manette {} ms", {milliseconds(stats.input_delay_us)}) + " · " +
-                               lunanx::TrFormat("Réseau {} ms", {whole(stats.transport_rtt_usual_ms)});
+                    auto way = lunanx::TrFormat("Manette {} ms", {milliseconds(stats.input_delay_us)});
+                    if (stats.input_rhythm_us >= 0)
+                        way += " " + lunanx::TrFormat("toutes les {} ms", {stats.input_rhythm_us < 3000 ?
+                            milliseconds(stats.input_rhythm_us) : std::to_string(std::lround(stats.input_rhythm_us / 1000.0))});
+                    way += " · " + lunanx::TrFormat("Réseau {} ms", {whole(stats.transport_rtt_usual_ms)});
                     if (const auto region = active_session->Region(); !region.empty()) way += " (" + lunanx::RegionPlace(region) + ")";
-                    if (const double wifi = box->Usual(); wifi >= 0 && current_network->OnWifi())
-                        way += ", " + lunanx::TrFormat("dont Wi-Fi {} ms", {std::to_string(std::lround(wifi))});
+                    const auto trips = current_network->OnWifi() ? box->Last() : RouterTimer::Trips {};
+                    if (trips.usual >= 0)
+                        way += ", " + lunanx::TrFormat("dont Wi-Fi {} ms", {std::to_string(std::lround(trips.usual))});
                     way += " · " + lunanx::TrFormat("À-coups {} ms", {whole(stats.arrival_jolts_ms)}) + " · " +
                            lunanx::TrFormat("Image {} ms", {milliseconds(pictures.delay_us)});
                     lines.push_back(std::move(way));
@@ -713,10 +769,11 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game, LunaW
                     if (received >= 0 && std::abs(received - overlay->Fps()) >= 2)
                         detail += " · " + lunanx::TrFormat("{} images reçues", {std::to_string(std::lround(received))});
                     lines.push_back(std::move(detail));
-                    screen->SetNote(MeasuresNote(lines, [pictureView convertSizeToBacking:pictureView.bounds.size],
-                                                 window.backingScaleFactor, pictures.width, pictures.height));
+                    screen->SetNotes(MeasuresNotes(lines, {ScreenDetails(pictures), NetworkDetails(stats, trips)},
+                                                   [pictureView convertSizeToBacking:pictureView.bounds.size],
+                                                   window.backingScaleFactor, pictures.width, pictures.height));
                 }
-                else if (!visible && measuring) screen->SetNote({});
+                else if (!visible && measuring) screen->SetNotes({});
                 measuring = visible;
             }
         }];
@@ -905,11 +962,12 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game, LunaW
         char display[400];
         std::snprintf(display, sizeof display,
             " decode_us=%d draw_us=%d timed=%d why=%d composed=%d blind=%d flight_us=%d stray=%.3f late_us=%d latest_us=%d kept=%llu"
-            " seconds=%d direct=%d composition=%d usual_rtt_ms=%d router_ms=%.1f jolts_ms=%d",
+            " seconds=%d direct=%d composition=%d usual_rtt_ms=%d jolts_ms=%d",
             pictures.decode_us, pictures.draw_us, pictures.timed, static_cast<int>(pictures.hindrance), pictures.composed,
             pictures.blind, pictures.flight_us, pictures.stray, pictures.late_us, pictures.latest_us,
             static_cast<unsigned long long>(pictures.kept), seconds, direct, composition, stats.transport_rtt_usual_ms,
-            router.Usual(), stats.arrival_jolts_ms);
+            stats.arrival_jolts_ms);
+        lunanx::LogRuntimeEvent("apple", "details", ScreenDetails(pictures) + " · " + NetworkDetails(stats, router.Last()));
         lunanx::LogRuntimeEvent("apple", "playback",
             "pictures=" + std::to_string(pictures.shown) +
             " skipped=" + std::to_string(pictures.decoded - std::min(pictures.decoded, pictures.shown)) +

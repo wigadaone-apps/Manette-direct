@@ -29,9 +29,13 @@ class RouterTimer
     // `server`: its IPv4 address; anything else is as good, since no probe goes
     // that far. Measures while `on`.
     void Measure(bool on, const std::string& server);
-    // The usual round trip, in milliseconds: the median of the last ones; -1 until
-    // the router has answered.
-    double Usual() const;
+    // The last round trips, in milliseconds: the shortest, the usual one (their
+    // median), the longest; -1 until the router has answered.
+    struct Trips
+    {
+        double least = -1, usual = -1, most = -1;
+    };
+    Trips Last() const;
 
   private:
     void Run();

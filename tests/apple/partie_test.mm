@@ -281,7 +281,7 @@ int main(int count, char** arguments)
             lunaone::apple::RouterTimer router;
             router.Measure(true, "1.1.1.1");
             std::this_thread::sleep_for(3200ms);
-            std::printf("Aller-retour jusqu'à la box : %.2f ms\n", router.Usual());
+            std::printf("Aller-retour jusqu'à la box : %.2f ms\n", router.Last().usual);
         }
         const auto film = Film(1920, 1080);
         // Twice: as the app reads controllers by itself, then from their reports.
@@ -381,10 +381,11 @@ int main(int count, char** arguments)
 
         std::printf("\n== Journal\n");
         std::string line;
-        int games = 0;
+        int games = 0, details = 0;
         for (std::ifstream journal(lunanx::RuntimeJournalPath()); std::getline(journal, line);)
         {
             std::printf("%s\n", line.c_str());
+            details += line.find("event=details detail=draw ") != line.npos;
             if (line.find("playback") == line.npos || line.find("pictures=") == line.npos) continue;
             ++games;
             line.replace(line.find("detail="), 7, " ");
@@ -401,7 +402,7 @@ int main(int count, char** arguments)
             Check(figure("blind") == games - 1, games == 1 ? "l'écran dit quand il les montre" : "l'écran ne dit rien, et elles continuent");
             Check(figure("late_us") >= 0 && figure("late_us") < 500, "et l'heure est tenue");
         }
-        Check(games == 2, "les deux parties sont au journal");
+        Check(games == 2 && details == 2, "les deux parties sont au journal, avec leur détail");
         std::printf("%s\n", failures ? "ÉCHEC" : "TOUT EST BON");
         return failures ? 1 : 0;
     }

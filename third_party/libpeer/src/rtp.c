@@ -427,6 +427,7 @@ static void rtp_decoder_flush_access_unit(RtpDecoder* rtp_decoder) {
         .timestamp = rtp_decoder->au_timestamp,
         .ssrc = rtp_decoder->au_ssrc,
         .keyframe = rtp_decoder->au_has_idr,
+        .spread_us = (uint32_t)(ports_get_monotonic_us() - rtp_decoder->au_began_us),
       };
       rtp_decoder->on_video_packet(&packet, rtp_decoder->user_data);
     } else if (rtp_decoder->on_packet != NULL)
@@ -446,6 +447,7 @@ static void rtp_decoder_begin_access_unit(RtpDecoder* rtp_decoder, uint32_t time
   if (!rtp_decoder->au_started) {
     rtp_decoder->au_started = 1;
     rtp_decoder->au_timestamp = timestamp;
+    rtp_decoder->au_began_us = ports_get_monotonic_us();
   }
 }
 

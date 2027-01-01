@@ -11,6 +11,7 @@
 #import <Foundation/Foundation.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <cstdlib>
 #include <mutex>
@@ -94,6 +95,7 @@ struct PicturePresenter::State : std::enable_shared_from_this<PicturePresenter::
     Stats stats;
     Clock::time_point last_shown {};
     double delay_ms = -1, decode_ms = -1, draw_ms = -1, late_ms = -1;
+    double prepare_ms = -1, wait_ms = -1, gpu_ms = -1;
 
     void Obey(PresentationPacer::Step step)
     {
@@ -201,11 +203,12 @@ struct PicturePresenter::State : std::enable_shared_from_this<PicturePresenter::
             return picture.image;
         };
         MetalVideoRenderer::Told told;
-        told.drawn = [weak, journey](CFTimeInterval at) {
+        told.drawn = [weak, journey](const MetalVideoRenderer::Work& work) {
             const auto state = weak.lock();
-            if (!state || at <= 0) return;
-            const auto time = SteadyTime(at) - journey->began;
-            dispatch_async(state->queue, ^{ state->Drew(time); });
+            if (!state || work.ended <= 0) return;
+            const auto time = SteadyTime(work.ended) - journey->began;
+            const double wait = (work.began - work.given) * 1000, gpu = (work.ended - work.began) * 1000;
+            dispatch_async(state->queue, ^{ state->Drew(time, wait, gpu); });
         };
         told.shown = [weak, journey, present](CFTimeInterval at) {
             const auto state = weak.lock();
@@ -233,12 +236,20 @@ struct PicturePresenter::State : std::enable_shared_from_this<PicturePresenter::
         if (first) std::exchange(first, {})();
     }
 
-    void Drew(Clock::duration time)
+    static void Follow(double& mean, double value) { mean = mean < 0 ? value : mean + (value - mean) / 30; }
+
+    void Drew(Clock::duration time, double wait, double gpu)
     {
         schedule.Drew(time);
         std::lock_guard lock(mutex);
-        draw_ms = draw_ms < 0 ? Milliseconds(time) : draw_ms + (Milliseconds(time) - draw_ms) / 30;
+        Follow(draw_ms, Milliseconds(time));
+        Follow(wait_ms, std::max(0., wait));
+        Follow(gpu_ms, std::max(0., gpu));
+        Follow(prepare_ms, std::max(0., Milliseconds(time) - wait - gpu));
         stats.draw_us = static_cast<int>(draw_ms * 1000);
+        stats.prepare_us = static_cast<int>(prepare_ms * 1000);
+        stats.wait_us = static_cast<int>(wait_ms * 1000);
+        stats.gpu_us = static_cast<int>(gpu_ms * 1000);
     }
 
     // One more on its way to the screen. Any thread.
@@ -300,10 +311,19 @@ struct PicturePresenter::State : std::enable_shared_from_this<PicturePresenter::
 
     void Measure(const PictureJourney& journey, Clock::time_point at)
     {
-        const auto follow = [](double& mean, double value) { mean = mean < 0 ? value : mean + (value - mean) / 30; };
+        // Now and then only: the whole game is counted.
+        if (timed && journey.number % 30 == 0)
+        {
+            std::array<int, 3> flights {};
+            for (std::size_t i = 0; i < flights.size(); ++i)
+                flights[i] = static_cast<int>(Milliseconds(schedule.Took(std::array {.1, .5, .9}[i])) * 1000);
+            std::lock_guard lock(mutex);
+            stats.flights_us = flights;
+            stats.lands = schedule.Lands();
+        }
         std::lock_guard lock(mutex);
-        follow(delay_ms, Milliseconds(at - journey.received));
-        follow(decode_ms, Milliseconds(journey.decoded - journey.received));
+        Follow(delay_ms, Milliseconds(at - journey.received));
+        Follow(decode_ms, Milliseconds(journey.decoded - journey.received));
         stats.delay_us = static_cast<int>(delay_ms * 1000);
         stats.decode_us = static_cast<int>(decode_ms * 1000);
         stats.timed = timed;
@@ -410,12 +430,12 @@ void PicturePresenter::Refreshed(CFTimeInterval at)
     });
 }
 
-void PicturePresenter::SetNote(std::optional<MetalVideoRenderer::Note> note)
+void PicturePresenter::SetNotes(std::vector<MetalVideoRenderer::Note> notes)
 {
     const auto state = state_;
-    const auto shared = std::make_shared<std::optional<MetalVideoRenderer::Note>>(std::move(note));
+    const auto shared = std::make_shared<const std::vector<MetalVideoRenderer::Note>>(std::move(notes));
     dispatch_async(state->queue, ^{
-        if (state->renderer) state->renderer->SetNote(std::move(*shared));
+        if (state->renderer) state->renderer->SetNotes(*shared);
     });
 }
 
