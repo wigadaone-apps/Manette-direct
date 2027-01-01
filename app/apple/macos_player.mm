@@ -680,16 +680,17 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game, LunaW
                     const auto milliseconds = [](int microseconds) { return Decimal(microseconds < 0 ? -1 : microseconds / 1000.0); };
                     const auto region = active_session->Region();
                     std::vector<std::string> lines;
-                    lines.push_back(WithComma(overlay->Format(current_network->Label(), SystemBatteryPercent(), pictures.height)));
+                    lines.push_back(WithComma(overlay->Format(current_network->Detail(), SystemBatteryPercent(), pictures.height)));
                     lines.push_back(lunanx::TrFormat("Manette {} ms · Réseau {} ms{} · Image {} ms",
                         {milliseconds(stats.input_delay_us),
                          stats.transport_rtt_ms < 0 ? std::string("–") : std::to_string(stats.transport_rtt_ms),
                          region.empty() ? std::string() : " (" + lunanx::RegionPlace(region) + ")",
                          milliseconds(pictures.delay_us)}));
                     // What the picture's time is made of, and its way to the screen.
-                    auto detail = lunanx::TrFormat("Décodage {} ms · Écran {} ms",
-                        {milliseconds(pictures.decode_us),
-                         milliseconds(pictures.delay_us < 0 ? -1 : pictures.delay_us - pictures.decode_us)});
+                    auto detail = lunanx::TrFormat("Décodage {} ms · Dessin {} ms · Écran {} ms",
+                        {milliseconds(pictures.decode_us), milliseconds(pictures.draw_us),
+                         milliseconds(pictures.delay_us < 0 ? -1 :
+                                      std::max(0, pictures.delay_us - pictures.decode_us - std::max(0, pictures.draw_us)))});
                     detail += " · " + lunanx::Tr(pictures.timed ? "Rapide" :
                         preferences.picture_display == lunanx::PictureDisplay::Immediate ? "Immédiat" : "Synchronisé");
                     if (composition >= 0) detail += ", " + lunanx::Tr(composition == 0 ? "direct" : "composé");
@@ -885,11 +886,12 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game, LunaW
 
         const auto pictures = presenter.GetStats();
         const auto stats = session.Stats();
-        char display[240];
+        char display[280];
         std::snprintf(display, sizeof display,
-            " decode_us=%d timed=%d composed=%d flight_us=%d stray=%.3f late_us=%d latest_us=%d seconds=%d direct=%d composition=%d",
-            pictures.decode_us, pictures.timed, pictures.composed, pictures.flight_us, pictures.stray, pictures.late_us,
-            pictures.latest_us, seconds, direct, composition);
+            " decode_us=%d draw_us=%d timed=%d composed=%d flight_us=%d stray=%.3f late_us=%d latest_us=%d kept=%llu"
+            " seconds=%d direct=%d composition=%d",
+            pictures.decode_us, pictures.draw_us, pictures.timed, pictures.composed, pictures.flight_us, pictures.stray,
+            pictures.late_us, pictures.latest_us, static_cast<unsigned long long>(pictures.kept), seconds, direct, composition);
         lunanx::LogRuntimeEvent("apple", "playback",
             "pictures=" + std::to_string(pictures.shown) +
             " skipped=" + std::to_string(pictures.decoded - std::min(pictures.decoded, pictures.shown)) +

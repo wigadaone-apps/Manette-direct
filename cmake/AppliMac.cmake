@@ -18,7 +18,7 @@ target_compile_options(manette_apple PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc
 target_include_directories(manette_apple PUBLIC app/apple app)
 target_link_libraries(manette_apple PUBLIC manette_stream opus)
 # Carbon donne les touches W, A, S et D de la disposition du clavier.
-foreach(framework IN ITEMS AppKit AudioToolbox Carbon CoreHaptics CoreMedia CoreText CoreVideo Foundation GameController
+foreach(framework IN ITEMS AppKit AudioToolbox Carbon CoreHaptics CoreMedia CoreText CoreVideo CoreWLAN Foundation GameController
         ImageIO IOKit Metal Network QuartzCore VideoToolbox)
     find_library(MANETTE_${framework} ${framework} REQUIRED)
     target_link_libraries(manette_apple PUBLIC "${MANETTE_${framework}}")

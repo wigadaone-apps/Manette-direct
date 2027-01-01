@@ -23,8 +23,8 @@ namespace lunanx
 // two refreshes: nothing is cut, nothing waits.
 //
 // Every picture gets a refresh of its own, in order. When each one has had to
-// wait behind another for a tenth of a second, the newest takes the place of the
-// one still waiting, and the game is on time again.
+// wait behind another for a tenth of a second, with time to spare, the newest
+// takes the place of the one still waiting, and the game is on time again.
 //
 // The time from the hand-over to the screen is measured on each picture. The
 // system may also keep putting the pictures on refreshes itself (the game in a
@@ -70,8 +70,12 @@ class PictureSchedule
         auto refresh = own;
         if (!first && own < last_ + period / 2)
         {
-            if (!behind_) behind_ = now;
-            const bool lasting = now - *behind_ >= kPatience, far = last_ > own + period / 2;
+            // Only just in time for an earlier refresh: the next one may miss it,
+            // and the movement would jolt each time.
+            const bool spare = clock.Next(now + drawing_ + flight_ + kDither + kSpare) < last_ + period / 2;
+            if (!spare) behind_.reset();
+            else if (!behind_) behind_ = now;
+            const bool lasting = behind_ && now - *behind_ >= kPatience, far = last_ > own + period / 2;
             // The one before still waits, and there is time to draw another in its place.
             if ((lasting || far) && last_at_ - now > drawing_)
             {
@@ -96,7 +100,7 @@ class PictureSchedule
     void Drew(Duration time)
     {
         using namespace std::chrono_literals;
-        time = std::clamp<Duration>(time, 500us, 8ms);
+        time = std::clamp<Duration>(time, 500us, 14ms);
         // Up at once, down slowly: one slow picture in a while is not a surprise.
         drawing_ = time > drawing_ ? drawing_ + (time - drawing_) / 2 : drawing_ - (drawing_ - time) / 50;
     }
@@ -180,7 +184,7 @@ class PictureSchedule
 
   private:
     enum class Way { Direct, Composed };
-    static constexpr Duration kPatience = std::chrono::milliseconds(100);
+    static constexpr Duration kPatience = std::chrono::milliseconds(100), kSpare = std::chrono::milliseconds(1);
     static constexpr Duration kFirstFlight = std::chrono::microseconds(1500), kStep = std::chrono::microseconds(500);
     static constexpr Duration kDither = std::chrono::microseconds(120);
     // How far from the start of a refresh a picture can land without a cut to

@@ -12,14 +12,14 @@ namespace lunaone::apple
 {
 namespace
 {
-NSAttributedString* Written(const std::vector<std::string>& lines, NSString* between, double size, double line_height)
+NSAttributedString* Written(const std::vector<std::string>& lines, NSString* between, double size)
 {
     NSMutableArray<NSString*>* parts = [NSMutableArray array];
     for (const auto& line : lines)
         if (!line.empty()) [parts addObject:[NSString stringWithUTF8String:line.c_str()] ?: @""];
     auto paragraph = [NSMutableParagraphStyle new];
     paragraph.alignment = NSTextAlignmentRight;
-    paragraph.minimumLineHeight = paragraph.maximumLineHeight = line_height;
+    paragraph.minimumLineHeight = paragraph.maximumLineHeight = std::ceil(size * 1.4);
     return [[NSAttributedString alloc] initWithString:[parts componentsJoinedByString:between]
         attributes:@{NSFontAttributeName : [NSFont monospacedDigitSystemFontOfSize:size weight:NSFontWeightMedium],
                      NSForegroundColorAttributeName : [NSColor colorWithSRGBRed:.93 green:.95 blue:1 alpha:1],
@@ -37,23 +37,32 @@ MetalVideoRenderer::Note MeasuresNote(const std::vector<std::string>& lines, CGS
         const double bar = fit > 0 ? std::floor((view.height - std::round(height * fit)) / 2) : 0;
         const double margin = 16 * scale;
 
-        // One line, as large as the bar allows.
-        const double size = std::clamp(bar * .42, 10 * scale, 14 * scale);
-        auto text = Written(lines, @"     ", size, std::ceil(size * 1.3));
+        // One line in the bar, as large as the bar and the screen allow.
+        double size = std::clamp(bar * .42, 10 * scale, 14 * scale);
+        const double room = view.width - 2 * margin;
+        auto text = Written(lines, @"     ", size);
         NSSize needed = [text size];
-        const bool in_bar = bar >= size * 1.3 && needed.width + 2 * margin <= view.width;
-        double edge = 0;
-        if (!in_bar)
+        if (needed.width > room)
         {
-            text = Written(lines, @"\n", 13 * scale, std::ceil(13 * scale * 1.45));
+            size = std::floor(size * room / needed.width * 2) / 2;
+            text = Written(lines, @"     ", size);
+            needed = [text size];
+        }
+        const bool one_line = size >= 9.5 * scale && needed.width <= room && needed.height <= bar;
+        double edge = 0;
+        if (!one_line)
+        {
+            text = Written(lines, @"\n", 13 * scale);
             needed = [text size];
             edge = 11 * scale;
         }
         note.width = static_cast<int>(std::ceil(needed.width + 2 * edge));
         note.height = static_cast<int>(std::ceil(needed.height + 1.5 * edge));
         if (note.width > view.width || note.height > view.height) return {};
+        // Over the picture, a dark card keeps it readable.
+        const bool over = note.height > bar;
         note.x = static_cast<int>(view.width - margin) - note.width;
-        note.y = static_cast<int>(in_bar ? std::floor((bar - note.height) / 2) : std::max(bar, margin));
+        note.y = static_cast<int>(over ? std::max(bar, margin) : std::floor((bar - note.height) / 2));
         note.pixels.assign(static_cast<std::size_t>(note.width) * note.height * 4, 0);
 
         const auto colours = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
@@ -65,7 +74,7 @@ MetalVideoRenderer::Note MeasuresNote(const std::vector<std::string>& lines, CGS
         [NSGraphicsContext saveGraphicsState];
         NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithCGContext:canvas flipped:NO];
         const NSRect all = NSMakeRect(0, 0, note.width, note.height);
-        if (!in_bar)
+        if (over)
         {
             [[NSColor colorWithSRGBRed:.03 green:.05 blue:.09 alpha:.72] setFill];
             [[NSBezierPath bezierPathWithRoundedRect:all xRadius:10 * scale yRadius:10 * scale] fill];

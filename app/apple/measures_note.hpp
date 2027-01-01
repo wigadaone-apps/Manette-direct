@@ -9,9 +9,9 @@
 
 namespace lunaone::apple
 {
-// The measures, to draw in the picture. In one line in the black bar above the
-// game when it is high enough to hold it, as on a Mac's own screen; otherwise on
-// a small card, top right, a line for each.
+// The measures, to draw in the picture: in the black bar above the game when it
+// can hold them, on one line, as on a Mac's own screen, or on several; otherwise
+// on a small card over the game, top right.
 //
 // `view`: what the picture fills, in pixels, `scale` of them for a point;
 // `width` x `height`: the game's own picture.

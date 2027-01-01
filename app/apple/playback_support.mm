@@ -5,12 +5,15 @@
 #include "ui/image_url_policy.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <mutex>
 
 #if TARGET_OS_IOS
 #import <CoreTelephony/CTTelephonyNetworkInfo.h>
 #import <UIKit/UIKit.h>
 #else
+#import <CoreWLAN/CoreWLAN.h>
 #import <IOKit/ps/IOPowerSources.h>
 #import <IOKit/ps/IOPSKeys.h>
 #endif
@@ -39,8 +42,15 @@ void FetchLaunchCover(const std::string& address, void (^completion)(NSData*))
     }] resume];
 }
 
+struct NetworkStatus::Wifi
+{
+    std::mutex mutex;
+    std::string detail;
+    std::chrono::steady_clock::time_point asked {};
+};
+
 NetworkStatus::NetworkStatus()
-    : monitor_(nw_path_monitor_create()), transport_(std::make_shared<std::atomic_int>(0))
+    : monitor_(nw_path_monitor_create()), transport_(std::make_shared<std::atomic_int>(0)), wifi_(std::make_shared<Wifi>())
 {
     const auto transport = transport_;
     nw_path_monitor_set_update_handler(monitor_, ^(nw_path_t path) {
@@ -75,6 +85,35 @@ std::string NetworkStatus::Label() const
         return "Mobile";
     default: return {};
     }
+}
+
+std::string NetworkStatus::Detail()
+{
+#if !TARGET_OS_IOS
+    if (transport_->load() == 2)
+    {
+        const auto wifi = wifi_;
+        std::lock_guard lock(wifi->mutex);
+        if (const auto now = std::chrono::steady_clock::now(); now - wifi->asked > std::chrono::seconds(5))
+        {
+            wifi->asked = now;
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+                CWInterface* const card = CWWiFiClient.sharedWiFiClient.interface;
+                const auto band = card.wlanChannel ? card.wlanChannel.channelBand : kCWChannelBandUnknown;
+                const long strength = card.rssiValue;
+                std::string detail;
+                if (band == kCWChannelBand2GHz) detail = " 2,4 GHz";
+                else if (band == kCWChannelBand5GHz) detail = " 5 GHz";
+                else if (band == kCWChannelBand6GHz) detail = " 6 GHz";
+                if (strength < 0) detail += (detail.empty() ? " −" : ", −") + std::to_string(-strength) + " dBm";
+                std::lock_guard answer(wifi->mutex);
+                wifi->detail = detail;
+            });
+        }
+        return Label() + wifi->detail;
+    }
+#endif
+    return Label();
 }
 
 int SystemBatteryPercent()

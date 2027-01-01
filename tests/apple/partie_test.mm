@@ -287,10 +287,14 @@ int main(int count, char** arguments)
             preferences.direct_controller = direct;
             // The second one in the window.
             preferences.fullscreen = !direct;
-            // The measures, without a controller to ask for them: in a card on a
-            // 16:9 screen, in the black bar of a 16:10 window.
+            // The measures, without a controller to ask for them: on three lines on
+            // this Mac's high screen, on one in the black bar of a 16:10 window.
             preferences.diagnostics = true;
-            if (direct) [window setContentSize:NSMakeSize(1280, 800)];
+            if (direct)
+            {
+                [window setContentSize:NSMakeSize(1000, 640)];
+                [window center];
+            }
             lunanx::SavePlaybackPreferences(preferences);
             fausse_luna::Server server;
             SlowLuna client(server, direct ? 0ms : 4000ms);

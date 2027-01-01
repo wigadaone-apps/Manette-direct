@@ -90,7 +90,7 @@ struct PicturePresenter::State : std::enable_shared_from_this<PicturePresenter::
     mutable std::mutex mutex;
     Stats stats;
     Clock::time_point last_shown {};
-    double delay_ms = -1, decode_ms = -1, late_ms = -1;
+    double delay_ms = -1, decode_ms = -1, draw_ms = -1, late_ms = -1;
 
     void Obey(PresentationPacer::Step step)
     {
@@ -188,13 +188,12 @@ struct PicturePresenter::State : std::enable_shared_from_this<PicturePresenter::
             return picture.image;
         };
         MetalVideoRenderer::Told told;
-        if (!present)
-            told.drawn = [weak, journey](CFTimeInterval at) {
-                const auto state = weak.lock();
-                if (!state || at <= 0) return;
-                const auto drawn = SteadyTime(at);
-                dispatch_async(state->queue, ^{ state->schedule.Drew(drawn - journey->began); });
-            };
+        told.drawn = [weak, journey](CFTimeInterval at) {
+            const auto state = weak.lock();
+            if (!state || at <= 0) return;
+            const auto time = SteadyTime(at) - journey->began;
+            dispatch_async(state->queue, ^{ state->Drew(time); });
+        };
         told.shown = [weak, journey, present](CFTimeInterval at) {
             const auto state = weak.lock();
             if (!state) return;
@@ -221,6 +220,14 @@ struct PicturePresenter::State : std::enable_shared_from_this<PicturePresenter::
         if (first) std::exchange(first, {})();
     }
 
+    void Drew(Clock::duration time)
+    {
+        schedule.Drew(time);
+        std::lock_guard lock(mutex);
+        draw_ms = draw_ms < 0 ? Milliseconds(time) : draw_ms + (Milliseconds(time) - draw_ms) / 30;
+        stats.draw_us = static_cast<int>(draw_ms * 1000);
+    }
+
     // One more on its way to the screen. Any thread.
     void Count(const PictureJourney& journey, Clock::time_point now)
     {
@@ -236,8 +243,11 @@ struct PicturePresenter::State : std::enable_shared_from_this<PicturePresenter::
     void CountLate(Clock::duration late)
     {
         std::lock_guard lock(mutex);
-        // A picture kept for the next refresh is another matter.
-        if (late > 5ms) return;
+        if (late > 5ms)
+        {
+            ++stats.kept;
+            return;
+        }
         late_ms = late_ms < 0 ? Milliseconds(late) : late_ms + (Milliseconds(late) - late_ms) / 100;
         stats.late_us = static_cast<int>(late_ms * 1000);
         stats.latest_us = std::max(stats.latest_us, static_cast<int>(Milliseconds(late) * 1000));

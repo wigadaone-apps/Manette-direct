@@ -86,10 +86,15 @@ class NetworkStatus
     NetworkStatus();
     ~NetworkStatus();
     std::string Label() const;
+    // The same, with the band and the strength of the Wi-Fi once known ("Wi-Fi
+    // 5 GHz, −52 dBm"): asked in the background, every few seconds at most.
+    std::string Detail();
 
   private:
     nw_path_monitor_t monitor_;
     std::shared_ptr<std::atomic_int> transport_;
+    struct Wifi;
+    std::shared_ptr<Wifi> wifi_;
 };
 
 int SystemBatteryPercent();

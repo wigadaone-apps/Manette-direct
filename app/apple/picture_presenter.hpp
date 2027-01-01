@@ -33,9 +33,9 @@ class PicturePresenter
         // The size of the last one, as Luna sent it.
         int width = 0, height = 0;
         // From a picture's last packet to the screen, on average over the last
-        // ones, and the part of it that decoding takes, in microseconds; -1
-        // before the first.
-        int delay_us = -1, decode_us = -1;
+        // ones, and the parts of it that decoding and drawing take, in
+        // microseconds; -1 before the first.
+        int delay_us = -1, decode_us = -1, draw_us = -1;
         // The longest time between two pictures.
         std::chrono::milliseconds longest_gap {};
         // The pictures go at their own time.
@@ -46,8 +46,10 @@ class PicturePresenter
         int flight_us = -1;
         double stray = 0;
         // How long after its moment a picture was handed over, on average and at
-        // the most, in microseconds.
+        // the most, in microseconds; and those not drawn in time, kept for the
+        // next refresh.
         int late_us = -1, latest_us = -1;
+        std::uint64_t kept = 0;
     };
 
     // `first` is called once, on the presenter's thread, with the first picture.
