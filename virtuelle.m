@@ -3,6 +3,7 @@
 #import <GameController/GameController.h>
 #import <IOKit/hid/IOHIDLib.h>
 #import <IOKit/hidsystem/IOHIDUserDevice.h>
+#include <mach/mach_time.h>
 
 static const uint8_t descripteur[] = {
     0x05,0x01, 0x09,0x05, 0xA1,0x01, 0x85,0x01,
@@ -21,7 +22,7 @@ static IOHIDUserDeviceRef creer(int produit, NSString* nom)
         @kIOHIDSerialNumberKey : @"E4-17-D8-00-00-01", @kIOHIDPrimaryUsagePageKey : @1, @kIOHIDPrimaryUsageKey : @5};
     IOHIDUserDeviceRef d = IOHIDUserDeviceCreateWithProperties(kCFAllocatorDefault, (__bridge CFDictionaryRef)p, 0);
     printf("%s : %s\n", nom.UTF8String, d ? "créée" : "refusée");
-    if (d) { IOHIDUserDeviceSetDispatchQueue(d, dispatch_get_main_queue()); IOHIDUserDeviceActivate(d); }
+    if (d) { IOHIDUserDeviceSetDispatchQueue(d, dispatch_get_main_queue()); IOHIDUserDeviceSetCancelHandler(d, ^{}); IOHIDUserDeviceActivate(d); }
     return d;
 }
 
@@ -98,7 +99,7 @@ int main(void)
         envoyer(d, 8, 128, 128, 128, 128, 255, 0, 0); attendre(.12); etat("C4 max");
         envoyer(d, 8, 128, 128, 128, 128, 0, 255, 0); attendre(.12); etat("C5 max");
         envoyer(d, 8, 128, 128, 128, 128, 0, 0, 0); attendre(.12); etat("repos");
-        CFRelease(d);
+        IOHIDUserDeviceCancel(d);
         attendre(1);
         montrer("après retrait");
     }

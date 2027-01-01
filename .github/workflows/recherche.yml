@@ -6,27 +6,30 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
-      - name: Machine
-        run: |
-          csrutil status || true
-          sysctl -a 2>/dev/null | grep -i -E "amfi|hw.model|machdep.cpu.brand|hw.ncpu|hw.memsize" || true
-          nvram boot-args 2>/dev/null || true
-          system_profiler SPDisplaysDataType | head -40
-          id
-      - name: Manettes connues de macOS
-        run: |
-          ls -la /System/Library/Frameworks/GameController.framework/Versions/A/ /System/Library/Frameworks/GameController.framework/Versions/A/Resources 2>/dev/null | head -80
-          ls -la /System/Library/GameController 2>/dev/null || true
-          find /System/Library /Library -maxdepth 7 -iname "*GameController*" 2>/dev/null | head -60
-          for d in /System/Library/AssetsV2/*ame*ontroller* /System/Library/GameController; do [ -e "$d" ] && find "$d" | head -60; done
-          echo "--- fichiers qui parlent de 8BitDo ou de 11720"
-          find /System/Library/GameController /System/Library/Frameworks/GameController.framework /System/Library/PrivateFrameworks/GameController* /System/Library/AssetsV2/*ame*ontroller* -type f 2>/dev/null | while read -r f; do
-            if plutil -convert xml1 -o - "$f" 2>/dev/null | grep -qiE "8bitdo|11720"; then echo "plist: $f"; elif strings -a "$f" 2>/dev/null | grep -qi "8bitdo"; then echo "texte: $f"; fi
-          done | head -40
       - name: Manette virtuelle
         run: |
           clang -fobjc-arc -framework Foundation -framework AppKit -framework GameController -framework IOKit virtuelle.m -o virtuelle
           codesign --force --sign - --entitlements droits.plist virtuelle
           ./virtuelle & p=$!; sleep 25; kill $p 2>/dev/null || true; wait $p || echo "fin: $?"
-          echo "--- en administrateur"
-          sudo ./virtuelle & p=$!; sleep 25; sudo pkill -f ./virtuelle || true; wait $p || echo "fin: $?"
+      - name: Manettes connues de macOS
+        if: always()
+        run: |
+          base=$(ls -d /System/Library/AssetsV2/PreinstalledAssetsV2/RequiredByOs/com_apple_MobileAsset_GameController_DB1/*.asset/AssetData)
+          for d in /System/Library/AssetsV2/com_apple_MobileAsset_GameController*; do echo "$d"; ls "$d" 2>/dev/null | head; done
+          find "$base" | wc -l
+          find "$base" | sed "s|$base||" | head -40
+          find "$base" -type f -size -2000k | sed 's/.*\.//' | sort | uniq -c | sort -rn | head
+          echo "--- 2dc8"
+          mkdir -p copie
+          cp -R "$base" copie/ && chmod -R u+w copie
+          find copie -name "*.plist" -exec plutil -convert xml1 {} \; 2>/dev/null
+          grep -rlE "11720|2dc8|2DC8" copie | head -60
+          grep -rhoE ".{0,120}(2dc8|2DC8).{0,300}" copie | head -40
+          tar czf copie.tgz copie
+          ls -la copie.tgz
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: manettes
+          path: copie.tgz
+          retention-days: 1
