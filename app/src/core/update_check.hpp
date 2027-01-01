@@ -35,6 +35,9 @@ struct UpdateInfo
     bool Downloadable() const { return available && !asset_url.empty() && (!sha256.empty() || !sums_url.empty()); }
 };
 UpdateInfo FindUpdate(std::string_view installed = InstalledVersion());
+// The release's file ending with `suffix` in the text of its SHA256SUMS.txt:
+// its version, its name, its address and its SHA-256. False when it has none.
+bool ReadReleaseSums(const std::string& sums, std::string_view suffix, UpdateInfo& release);
 // The end of this build's file name in a release ("-macOS.zip"), or empty
 // where the app cannot install a release itself.
 std::string_view UpdateAssetSuffix();

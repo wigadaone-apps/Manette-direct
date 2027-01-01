@@ -142,8 +142,6 @@ jobs:
             rm -rf "$cible" "$PWD/apercus/donnees-maj"
             ditto "ancienne/Manette Directe.app" "$cible"
             echo "Installée au départ : $(version_de "$cible")"
-            # GitHub compte les questions par adresse, et celle-ci est partagée.
-            curl -s https://api.github.com/rate_limit | grep -A3 '"core"' | tr -d '\n'; echo
             MANETTE_DATA_DIR="$PWD/apercus/donnees-maj" MANETTE_APERCU="$PWD/apercus/maj.png" MANETTE_APERCU_DEMO=1 \
               MANETTE_APERCU_MAJ=1 MANETTE_APERCU_TOUCHES=wait,wait,wait,wait,wait,wait,enter \
               "$cible/Contents/MacOS/Manette Directe" -AppleLocale fr_FR -AppleLanguages '(fr)' & local avant=$!
@@ -168,7 +166,7 @@ jobs:
           for i in 1 2 3; do
             if essai; then echo "MISE À JOUR PROUVÉE : de $(version_de "ancienne/Manette Directe.app") à $VERSION"; exit 0; fi
             pkill -x "Manette Directe" || true
-            echo "Essai $i sans succès"; sleep 90
+            echo "Essai $i sans succès"; sleep 20
           done
           exit 1
 

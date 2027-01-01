@@ -1,5 +1,11 @@
 # Manette Directe
 
+## 2.0.1 (1er janvier 2027)
+
+Première version à installer.
+
+- La mise à jour au démarrage ne dépend plus du nombre de questions que GitHub accepte par heure.
+
 ## 2.0.0 (1er janvier 2027)
 
 Première version de l'appli Mac.

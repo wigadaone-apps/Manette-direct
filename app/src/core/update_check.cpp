@@ -80,6 +80,7 @@ std::string DisplayVersion(const Version& version)
 }
 
 constexpr char DownloadPrefix[] = "https://github.com/wigadaone-apps/Manette-direct/releases/download/";
+constexpr char LatestSums[] = "https://github.com/wigadaone-apps/Manette-direct/releases/latest/download/SHA256SUMS.txt";
 
 // The SHA-256 that SHA256SUMS.txt gives for `name`, in lowercase hexadecimal.
 std::string ExpectedSha256(const std::string& sums, const std::string& name)
@@ -146,6 +147,30 @@ std::string Sha256(const std::string& data)
 
 std::string_view InstalledVersion() { return MANETTE_VERSION; }
 
+bool ReadReleaseSums(const std::string& sums, std::string_view suffix, UpdateInfo& release)
+{
+    constexpr std::string_view prefix = "Manette-Directe-";
+    if (suffix.empty()) return false;
+    std::istringstream lines(sums);
+    for (std::string line; std::getline(lines, line);)
+    {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        const auto start = line.find(prefix);
+        if (start == std::string::npos || !line.ends_with(suffix) || line.size() < start + prefix.size() + suffix.size()) continue;
+        const auto name = line.substr(start);
+        const auto number = name.substr(prefix.size(), name.size() - prefix.size() - suffix.size());
+        const auto version = ParseVersion(number);
+        const auto sha256 = ExpectedSha256(line, name);
+        if (!version || sha256.empty()) continue;
+        release.version = DisplayVersion(*version);
+        release.asset_name = name;
+        release.asset_url = DownloadPrefix + ("v" + number + "/" + name);
+        release.sha256 = sha256;
+        return true;
+    }
+    return false;
+}
+
 std::string_view UpdateAssetSuffix()
 {
 #if defined(__APPLE__) && TARGET_OS_OSX
@@ -174,6 +199,26 @@ static std::string CheckRelease(std::string_view installed, UpdateInfo& update)
         const auto local = ParseVersion(installed);
         if (!local)
             return unavailable;
+        // The newest release's own list of files first: GitHub hands it out
+        // freely, where its API only answers so many questions an hour.
+        if (const auto suffix = UpdateAssetSuffix(); !suffix.empty())
+        {
+            UpdateInfo latest;
+            const auto sums = HttpClient{}.Get(LatestSums, "ManetteDirecte/" + std::string(InstalledVersion()), {}, 4, 8);
+            if (sums.status_code == 200 && ReadReleaseSums(sums.body, suffix, latest))
+            {
+                const auto remote = *ParseVersion(latest.version);
+                if (remote > *local)
+                {
+                    latest.available = true;
+                    update = latest;
+                }
+                return current + Tr(remote > *local ? "Mise à jour disponible" :
+                                    remote < *local ? "Version installée plus récente que la version publique" :
+                                                      "Manette Directe est à jour") +
+                    " (" + latest.version + ")";
+            }
+        }
         long status = 0;
         const auto release = GetGithub("/releases/latest", status);
         if (status != 200 && status != 404)
