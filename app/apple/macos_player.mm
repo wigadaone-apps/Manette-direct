@@ -6,6 +6,7 @@
 #include "macos_player.hpp"
 #include "macos_window.hpp"
 #include "macos_keyboard_mouse.hpp"
+#include "night_image.hpp"
 #include "playback_support.hpp"
 #include "audio_output.hpp"
 #include "controller_rumble.hpp"
@@ -308,12 +309,14 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game, LunaW
         // The launch screen, until the first picture.
         auto launch = [NSView new];
         launch.wantsLayer = YES;
-        launch.layer.backgroundColor = Shade(11, 16, 29).CGColor;
+        // The library's backdrop, grown with the window on its way to full screen.
+        launch.layer.contents = CFBridgingRelease(CreateNightImage(frame.size, 1));
+        launch.layer.contentsGravity = kCAGravityResize;
         launch.translatesAutoresizingMaskIntoConstraints = NO;
         auto cover = [NSImageView new];
         cover.imageScaling = NSImageScaleProportionallyUpOrDown;
         cover.wantsLayer = YES;
-        cover.layer.backgroundColor = Shade(20, 29, 51).CGColor;
+        cover.layer.backgroundColor = Shade(23, 34, 61).CGColor;
         cover.layer.cornerRadius = 14;
         cover.layer.masksToBounds = YES;
         __weak NSImageView* weakCover = cover;
@@ -387,7 +390,7 @@ void Play(const lunanx::luna::LunaClient& client, lunanx::luna::Game game, LunaW
         auto cancelLaunch = [NSButton buttonWithTitle:@"" target:cancelAction action:@selector(fire:)];
         cancelLaunch.bordered = NO;
         cancelLaunch.wantsLayer = YES;
-        cancelLaunch.layer.backgroundColor = Shade(30, 42, 72).CGColor;
+        cancelLaunch.layer.backgroundColor = Shade(38, 53, 90).CGColor;
         cancelLaunch.layer.cornerRadius = 22;
         cancelLaunch.attributedTitle = [[NSAttributedString alloc] initWithString:Label("Annuler le lancement du jeu")
             attributes:@{NSForegroundColorAttributeName : NSColor.whiteColor,

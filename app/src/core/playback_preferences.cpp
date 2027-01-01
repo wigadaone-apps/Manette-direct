@@ -583,6 +583,7 @@ std::vector<PlaybackChoice> PlaybackChoices(const PlaybackPreferences& settings,
     if (mac_choices)
     {
         toggle("Vibrations", &PlaybackPreferences::rumble, "Désactivé", "Activé");
+        choices.back().note = Tr("Avec les manettes que macOS sait faire vibrer, comme celles de Xbox et de PlayStation.");
         append("Lecture de la manette", &PlaybackPreferences::direct_controller, {false, true},
                {Tr("Automatique"), Tr("Directe")});
         choices.back().note = Tr("Directe lit la manette sans passer par macOS. À essayer si un bouton ne répond pas ou "

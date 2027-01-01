@@ -10,6 +10,7 @@
 #include "applications_folder.hpp"
 #include "macos_player.hpp"
 #include "macos_window.hpp"
+#include "night_image.hpp"
 #include "playback_support.hpp"
 #include "../desktop/runtime.hpp"
 #include "core/i18n.hpp"
@@ -19,7 +20,6 @@
 #include "ui/artwork_memory.hpp"
 #include "ui/image_cache.hpp"
 #include "ui/library_scene.hpp"
-#include "ui/night_backdrop.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -243,19 +243,9 @@ class Host final : public lunanx::ui::SceneHost
     // While the window is being resized, the last one stretches.
     if (!_night || (!NSEqualSizes(_nightSize, size) && !self.inLiveResize))
     {
-        const CGFloat pixel = self.window.backingScaleFactor ?: 1;
-        const int width = std::max(1, static_cast<int>(size.width * pixel)), height = std::max(1, static_cast<int>(size.height * pixel));
-        const auto pixels = lunanx::ui::NightBackdrop(width, height);
-        NSData* data = [NSData dataWithBytes:pixels.data() length:pixels.size()];
-        CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
-        CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
         CGImageRelease(_night);
-        _night = CGImageCreate(width, height, 8, 32, static_cast<size_t>(width) * 4, space,
-                               static_cast<CGBitmapInfo>(kCGImageAlphaNoneSkipFirst) | kCGBitmapByteOrder32Little, provider, nullptr, false,
-                               kCGRenderingIntentDefault);
+        _night = lunaone::apple::CreateNightImage(size, self.window.backingScaleFactor ?: 1);
         _nightSize = size;
-        CGColorSpaceRelease(space);
-        CGDataProviderRelease(provider);
     }
     CGContextSaveGState(context);
     CGContextClipToRect(context, box);
@@ -607,6 +597,7 @@ class Host final : public lunanx::ui::SceneHost
     // without an account, to check the layout.
     if (environment[@"MANETTE_APERCU_DEMO"])
     {
+        lunanx::SetUiLanguage([NSLocale.preferredLanguages.firstObject substringToIndex:2].UTF8String ?: "fr");
         std::vector<lunanx::luna::Game> games;
         const char* const covers[] = {"B1aAZe7VMLL", "91vEktb7H7L", "B18bK8qu3vL", "A1B8RfQ6+-L", "B1zPBo+nagL",
                                       "C1jur-SHZhL", "91KENrzYk8L", "91xr3LEUJQL", "81wxZcCl3dL", "81RPs7YObdL"};

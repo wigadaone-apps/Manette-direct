@@ -626,7 +626,8 @@ void LibraryScene::DrawLibrary()
     WallLayout();
     DrawCovers();
     {
-        const float top = offset_y_ + WallTop() * scale_, bottom = offset_y_ + WallBottom() * scale_;
+        // On whole points: a strip that ends between two would leave a faint line.
+        const float top = std::round(offset_y_ + WallTop() * scale_), bottom = std::round(offset_y_ + WallBottom() * scale_);
         SpaceBackdrop({0, 0, pixel_width_, top});
         SpaceBackdrop({0, bottom, pixel_width_, pixel_height_ - bottom});
         Clickable({0, 0, pixel_width_, top}, [](int) {});
